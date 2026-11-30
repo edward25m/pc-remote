@@ -33,25 +33,11 @@ public class TouchpadActivity extends BaseActivity implements SensorEventListene
     private long lastGyroTs;
     private float airRemX, airRemY;
 
-    private float lastX, lastY, remX, remY, scrollRem, scrollRemX, travel;
-    private long downTime;
-    private int maxFingers;
-    private boolean holding;   // left button held down (picked up), waiting for a tap to drop
-    private boolean heldThisTouch;
-    private float density;
-    private final Handler h = new Handler(Looper.getMainLooper());
-    private final Runnable longPress = () -> {
-        holding = true;
-        heldThisTouch = true;
-        Ui.haptic(pad);
-        conn.click("l", "down");
-        showHolding(true);
-    };
+    private PadTouch touch;
 
     @SuppressLint("ClickableViewAccessibility")
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        density = getResources().getDisplayMetrics().density;
         LinearLayout c = Ui.screen(this, "Mouse", false);
         c.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
         LinearLayout root = (LinearLayout) c.getParent();
@@ -66,7 +52,8 @@ public class TouchpadActivity extends BaseActivity implements SensorEventListene
         hint.setPadding(0, 0, 0, Ui.dp(this, 16));
         pad.addView(hint, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         c.addView(pad, new LinearLayout.LayoutParams(-1, 0, 1));
-        pad.setOnTouchListener((v, e) -> { onPad(e); return true; });
+        touch = new PadTouch(this, pad, this::showHolding);
+        pad.setOnTouchListener((v, e) -> { touch.onTouch(e); return true; });
 
         // always-visible quick keys (Alt+Tab, Alt+F4, Win…)
         quick = QuickKeys.row(this);
@@ -95,82 +82,6 @@ public class TouchpadActivity extends BaseActivity implements SensorEventListene
     private void showHolding(boolean on) {
         hint.setText(on ? "Holding · move to drag · tap to drop" : HINT);
         hint.setTextColor(on ? Ui.ACCENT_LIGHT : Ui.MUTED);
-    }
-
-    private float speed() { return 0.6f + Prefs.mouseSpeed(this) / 40f; }
-
-    private void onPad(MotionEvent e) {
-        switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                QuickKeys.releaseNow(); // touching the pad picks the window when Alt+Tab-ing
-                lastX = e.getX(); lastY = e.getY();
-                downTime = System.currentTimeMillis();
-                maxFingers = 1; travel = 0; heldThisTouch = false;
-                remX = remY = scrollRem = scrollRemX = 0;
-                if (!holding) h.postDelayed(longPress, 450);
-                break;
-            case MotionEvent.ACTION_POINTER_DOWN:
-                maxFingers = Math.max(maxFingers, e.getPointerCount());
-                h.removeCallbacks(longPress);
-                lastX = avgX(e, -1); lastY = avgY(e, -1);
-                break;
-            case MotionEvent.ACTION_POINTER_UP: {
-                int gone = e.getActionIndex();
-                lastX = avgX(e, gone); lastY = avgY(e, gone);
-                break;
-            }
-            case MotionEvent.ACTION_MOVE: {
-                float x = avgX(e, -1), y = avgY(e, -1);
-                float dx = (x - lastX) / density, dy = (y - lastY) / density;
-                lastX = x; lastY = y;
-                travel += Math.abs(dx) + Math.abs(dy);
-                if (travel > 4f) h.removeCallbacks(longPress);
-                if (e.getPointerCount() >= 2) {
-                    float s = (0.5f + Prefs.scrollSpeed(this) / 50f) * 6f;
-                    if (Prefs.invertScroll(this)) s = -s;
-                    scrollRem += dy * s;
-                    scrollRemX += -dx * s;
-                    int sy = (int) scrollRem, sx = (int) scrollRemX;
-                    scrollRem -= sy; scrollRemX -= sx;
-                    if (sy != 0 || sx != 0) conn.scroll(sy, Math.abs(sx) > Math.abs(sy) * 2 ? sx : 0);
-                } else {
-                    float v = (float) Math.hypot(dx, dy);
-                    float accel = 1f + Math.min(v, 30f) * 0.09f; // quick flicks travel further
-                    remX += dx * speed() * accel * 1.6f;
-                    remY += dy * speed() * accel * 1.6f;
-                    int mx = (int) remX, my = (int) remY;
-                    remX -= mx; remY -= my;
-                    conn.move(mx, my);
-                }
-                break;
-            }
-            case MotionEvent.ACTION_UP: {
-                h.removeCallbacks(longPress);
-                long dt = System.currentTimeMillis() - downTime;
-                boolean tap = travel < 4f && dt < 300;
-                if (holding && !heldThisTouch) {
-                    if (tap) { conn.click("l", "up"); holding = false; showHolding(false); Ui.haptic(pad); }
-                } else if (!holding && tap) {
-                    conn.click(maxFingers >= 3 ? "m" : maxFingers == 2 ? "r" : "l", "click");
-                }
-                break;
-            }
-            case MotionEvent.ACTION_CANCEL:
-                h.removeCallbacks(longPress);
-                break;
-        }
-    }
-
-    /** Average finger position, optionally ignoring the finger that is lifting. */
-    private static float avgX(MotionEvent e, int skip) {
-        float s = 0; int n = 0;
-        for (int i = 0; i < e.getPointerCount(); i++) if (i != skip) { s += e.getX(i); n++; }
-        return n == 0 ? e.getX() : s / n;
-    }
-    private static float avgY(MotionEvent e, int skip) {
-        float s = 0; int n = 0;
-        for (int i = 0; i < e.getPointerCount(); i++) if (i != skip) { s += e.getY(i); n++; }
-        return n == 0 ? e.getY() : s / n;
     }
 
     // ---------------- air mouse ----------------
@@ -214,7 +125,7 @@ public class TouchpadActivity extends BaseActivity implements SensorEventListene
     @Override protected void onPause() {
         QuickKeys.releaseNow();
         if (air) setAir(false);
-        if (holding) { conn.click("l", "up"); holding = false; showHolding(false); }
+        touch.release();
         super.onPause();
     }
 

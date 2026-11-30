@@ -32,6 +32,21 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
     private TextView extrasToggle;
     private TvViews.Rocker volRocker;
     private AlertDialog pinDialog;
+    // shortcuts
+    private LinearLayout shortcutRow;
+    private int pendingSc = -1, pendingPick = -2; // pendingPick: -2 none, -1 add new, else shortcut index
+    private boolean wantApps, wantSources;
+    private static final String[] DEFAULT_SC = {"Spotify", "Browser", "HDMI 3", "YouTube", "Cinejoy", "Sportika"};
+    // laptop / TV touchpad
+    private View scroll;
+    private LinearLayout padPanel;
+    private TextView padBtn, padStatus, padHint, segPc, segTv, kbBtn, cursorBtn, backBtn;
+    private KeyboardBar kb;
+    private PadTouch touch;
+    private boolean padShown, padTv;
+    private float tx, ty, tTravel, density;
+    private long tDown;
+    private int tFingers;
     private final Handler h = new Handler(Looper.getMainLooper());
 
     @Override protected void onCreate(Bundle b) {
@@ -43,7 +58,9 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
             startActivity(new Intent(this, TvSetupActivity.class).putExtra("first", true));
         }
         LinearLayout c = Ui.screen(this, "TV remote", true);
+        padBtn = Ui.barButton(this, "Mouse", v -> togglePad());
         Ui.barButton(this, "⋮", v -> menu());
+        density = getResources().getDisplayMetrics().density;
         TvViews.Fire f = this::send;
         int pad = Ui.dp(this, 18);
 
@@ -76,12 +93,21 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         status.setOnClickListener(v -> { if (tv.state == TvConn.IDLE) tv.connect(); });
         body.addView(head, Ui.lp(-1, -2));
 
+        // shortcuts (apps / inputs) — long-press one to change or remove it
+        body.addView(gap(14));
+        shortcutRow = Ui.hbox(this);
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(shortcutRow);
+        body.addView(hs, Ui.lp(-1, -2));
+        fillShortcuts();
+
         // inputs · home · apps
         body.addView(gap(18));
         body.addView(keyRow(64,
-                labelled(tap("input", () -> { if (ready()) tv.requestSources(); }), "Inputs"),
+                labelled(tap("input", () -> { if (ready()) { wantSources = true; tv.requestSources(); } }), "Inputs"),
                 labelled(key("home", "KEY_HOME", false), "Home"),
-                labelled(tap("apps", () -> { if (ready()) tv.requestApps(); }), "Apps")));
+                labelled(tap("apps", () -> { if (ready()) { wantApps = true; tv.requestApps(); } }), "Apps")));
 
         // d-pad
         body.addView(gap(18));
@@ -173,6 +199,10 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         tip.setGravity(Gravity.CENTER);
         tip.setPadding(Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 8));
         c.addView(tip, Ui.lp(-1, -2));
+
+        scroll = (View) c.getParent();
+        buildPad((LinearLayout) scroll.getParent());
+        if (getIntent().getBooleanExtra("pad", false)) togglePad();
     }
 
     @Override protected void onResume() {
@@ -184,6 +214,7 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
     }
 
     @Override protected void onPause() {
+        if (touch != null) touch.release();
         tv.removeListener(this);
         h.removeCallbacksAndMessages(null);
         super.onPause();
@@ -201,8 +232,14 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
                 if (pinDialog != null) { pinDialog.dismiss(); pinDialog = null; }
                 Ui.toast(this, "Paired with the TV");
                 break;
-            case "apps": showApps(data); break;
-            case "sources": showSources(data); break;
+            case "apps":
+                if (wantApps) { wantApps = false; showApps(data); }
+                shortcutData();
+                break;
+            case "sources":
+                if (wantSources) { wantSources = false; showSources(data); }
+                shortcutData();
+                break;
             case "volume":
                 int v = (Integer) data;
                 if (v >= 0) volRocker.setValue(String.valueOf(v));
@@ -337,11 +374,366 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         extrasToggle.setText(extras.getVisibility() == View.VISIBLE ? "Hide numbers & colour keys  ▴" : "Numbers & colour keys  ▾");
     }
 
+
+    // ------------------------------------------------------------------ shortcuts
+
+    private JSONArray loadSc() {
+        try {
+            String j = Prefs.sp(this).getString("tv_shortcuts", null);
+            if (j != null) return new JSONArray(j);
+        } catch (Exception ignored) {}
+        JSONArray a = new JSONArray();
+        for (String l : DEFAULT_SC) { JSONObject o = new JSONObject(); try { o.put("label", l); } catch (Exception ignored) {} a.put(o); }
+        return a;
+    }
+
+    private void saveSc(JSONArray a) { Prefs.put(this, "tv_shortcuts", a.toString()); }
+
+    private void fillShortcuts() {
+        shortcutRow.removeAllViews();
+        JSONArray a = loadSc();
+        for (int i = 0; i < a.length(); i++) {
+            final int idx = i;
+            TextView t = chip(a.optJSONObject(i).optString("label"));
+            t.setOnClickListener(v -> { Ui.haptic(v); openShortcut(idx); });
+            t.setOnLongClickListener(v -> { editShortcut(idx); return true; });
+            shortcutRow.addView(t);
+        }
+        TextView add = chip("+  Add");
+        add.setTextColor(Ui.ACCENT_LIGHT);
+        add.setOnClickListener(v -> { if (ready()) pickTarget(-1); });
+        shortcutRow.addView(add);
+    }
+
+    private TextView chip(String label) {
+        TextView t = Ui.text(this, label, 14, Ui.TEXT);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setBackground(Ui.round(this, TvViews.key(), 18));
+        t.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
+        t.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMarginEnd(Ui.dp(this, 8));
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private void openShortcut(int i) {
+        if (!ready()) return;
+        JSONObject sc = loadSc().optJSONObject(i);
+        if (sc == null) return;
+        if (sc.optJSONObject("app") != null) { tv.launch(sc.optJSONObject("app")); Ui.toast(this, "Opening " + sc.optString("label")); return; }
+        if (sc.optJSONObject("source") != null) { tv.source(sc.optJSONObject("source")); Ui.toast(this, "Switching to " + sc.optString("label")); return; }
+        // not linked yet: look it up in the TV's apps and inputs by name
+        pendingSc = i;
+        Ui.toast(this, "Finding " + sc.optString("label") + " on the TV…");
+        tv.requestApps();
+        tv.requestSources();
+        h.postDelayed(() -> { if (pendingSc == i) resolve(true); }, 4000);
+    }
+
+    /** Called whenever a list arrives from the TV. */
+    private void shortcutData() {
+        if (pendingSc >= 0 && tv.apps != null && tv.sources != null) resolve(false);
+        if (pendingPick >= -1 && tv.apps != null && tv.sources != null) {
+            int p = pendingPick;
+            pendingPick = -2;
+            showPicker(p);
+        }
+    }
+
+    private void resolve(boolean timedOut) {
+        int i = pendingSc;
+        if (i < 0) return;
+        JSONArray a = loadSc();
+        JSONObject sc = a.optJSONObject(i);
+        if (sc == null) { pendingSc = -1; return; }
+        JSONObject[] hit = find(sc.optString("label"));
+        if (hit != null) {
+            pendingSc = -1;
+            link(a, i, hit[0], hit[1], true);
+        } else if (timedOut || (tv.apps != null && tv.sources != null)) {
+            pendingSc = -1;
+            if (tv.apps == null && tv.sources == null) { Ui.toast(this, "The TV didn't send its apps list. Try again."); return; }
+            Ui.toast(this, "Couldn't find \"" + sc.optString("label") + "\" on the TV. Pick what it should open.");
+            showPicker(i);
+        }
+    }
+
+    private static String norm(String s) { return s == null ? "" : s.toLowerCase(java.util.Locale.US).replaceAll("[^a-z0-9]", ""); }
+
+    /** {app, null} or {null, source} matching the label, else null. */
+    private JSONObject[] find(String label) {
+        String n = norm(label);
+        if (n.isEmpty()) return null;
+        JSONArray src = tv.sources, ap = tv.apps;
+        if (src != null) for (int i = 0; i < src.length(); i++) {
+            JSONObject o = src.optJSONObject(i);
+            if (o != null && (norm(o.optString("displayname")).equals(n) || norm(o.optString("sourcename")).equals(n))) return new JSONObject[]{null, o};
+        }
+        if (ap != null) {
+            for (int i = 0; i < ap.length(); i++) {
+                JSONObject o = ap.optJSONObject(i);
+                if (o != null && norm(o.optString("name")).equals(n)) return new JSONObject[]{o, null};
+            }
+            for (int i = 0; i < ap.length(); i++) {
+                JSONObject o = ap.optJSONObject(i);
+                String m = o == null ? "" : norm(o.optString("name"));
+                if (m.length() >= 4 && n.length() >= 4 && (m.contains(n) || n.contains(m))) return new JSONObject[]{o, null};
+            }
+        }
+        return null;
+    }
+
+    private void link(JSONArray a, int i, JSONObject app, JSONObject source, boolean open) {
+        try {
+            JSONObject sc = a.getJSONObject(i);
+            sc.remove("app"); sc.remove("source");
+            if (app != null) sc.put("app", app);
+            if (source != null) sc.put("source", source);
+        } catch (Exception ignored) {}
+        saveSc(a);
+        if (open) openShortcut(i);
+    }
+
+    /** i = shortcut to link, or -1 to add a new one. Fetches the lists first if needed. */
+    private void pickTarget(int i) {
+        pendingPick = i;
+        tv.requestApps();
+        tv.requestSources();
+        h.postDelayed(() -> {
+            if (pendingPick == i) { pendingPick = -2; if (tv.apps != null || tv.sources != null) showPicker(i); else Ui.toast(this, "The TV didn't send its apps list. Try again."); }
+        }, 4000);
+    }
+
+    private void showPicker(int i) {
+        if (isFinishing()) return;
+        List<String> labels = new ArrayList<>();
+        List<JSONObject[]> targets = new ArrayList<>();
+        JSONArray ap = tv.apps, src = tv.sources;
+        if (src != null) for (int k = 0; k < src.length(); k++) {
+            JSONObject o = src.optJSONObject(k);
+            if (o == null) continue;
+            String n = o.optString("displayname");
+            if (n.isEmpty()) n = o.optString("sourcename");
+            if (n.isEmpty()) continue;
+            labels.add("Input · " + n);
+            targets.add(new JSONObject[]{null, o});
+        }
+        if (ap != null) for (int k = 0; k < ap.length(); k++) {
+            JSONObject o = ap.optJSONObject(k);
+            if (o == null || o.optString("name").isEmpty()) continue;
+            labels.add(o.optString("name"));
+            targets.add(new JSONObject[]{o, null});
+        }
+        JSONArray a = loadSc();
+        String title = i < 0 ? "Add a shortcut" : "What should \"" + a.optJSONObject(i).optString("label") + "\" open?";
+        new AlertDialog.Builder(this).setTitle(title)
+                .setItems(labels.toArray(new String[0]), (d, w) -> {
+                    JSONObject[] t = targets.get(w);
+                    JSONArray arr = loadSc();
+                    int idx = i;
+                    if (idx < 0) {
+                        JSONObject o = new JSONObject();
+                        String l = t[0] != null ? t[0].optString("name") : labels.get(w).replace("Input · ", "");
+                        try { o.put("label", l); } catch (Exception ignored) {}
+                        arr.put(o);
+                        idx = arr.length() - 1;
+                    }
+                    link(arr, idx, t[0], t[1], false);
+                    fillShortcuts();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void editShortcut(int i) {
+        JSONArray a = loadSc();
+        String label = a.optJSONObject(i).optString("label");
+        String[] items = {"Change what it opens", "Rename", "Move left", "Remove"};
+        new AlertDialog.Builder(this).setTitle(label).setItems(items, (d, w) -> {
+            if (w == 0) { if (ready()) pickTarget(i); }
+            else if (w == 1) {
+                EditText e = new EditText(this);
+                e.setText(label);
+                LinearLayout box = Ui.vbox(this);
+                box.setPadding(Ui.dp(this, 20), Ui.dp(this, 8), Ui.dp(this, 20), 0);
+                box.addView(e);
+                new AlertDialog.Builder(this).setTitle("Rename").setView(box)
+                        .setPositiveButton("Save", (d2, w2) -> {
+                            JSONArray arr = loadSc();
+                            try { arr.getJSONObject(i).put("label", e.getText().toString().trim()); } catch (Exception ignored) {}
+                            saveSc(arr);
+                            fillShortcuts();
+                        }).setNegativeButton("Cancel", null).show();
+            } else if (w == 2 && i > 0) {
+                JSONArray arr = loadSc(), out = new JSONArray();
+                for (int k = 0; k < arr.length(); k++) {
+                    if (k == i - 1) out.put(arr.opt(i));
+                    if (k != i) out.put(arr.opt(k));
+                }
+                saveSc(out);
+                fillShortcuts();
+            } else if (w == 3) {
+                JSONArray arr = loadSc(), out = new JSONArray();
+                for (int k = 0; k < arr.length(); k++) if (k != i) out.put(arr.opt(k));
+                saveSc(out);
+                fillShortcuts();
+            }
+        }).show();
+    }
+
+    // ------------------------------------------------------------------ touchpad (laptop or TV)
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void buildPad(LinearLayout root) {
+        kb = new KeyboardBar(this);
+        root.addView(kb.inputView, 1, Ui.lp(-1, -2));
+
+        padPanel = Ui.vbox(this);
+        int p = Ui.dp(this, 14);
+        padPanel.setPadding(p, p, p, p);
+        padPanel.setVisibility(View.GONE);
+
+        // which device the pad controls
+        LinearLayout seg = Ui.hbox(this);
+        seg.setBackground(Ui.round(this, TvViews.key(), 22));
+        int sp = Ui.dp(this, 4);
+        seg.setPadding(sp, sp, sp, sp);
+        segPc = Ui.text(this, "Laptop", 15, Ui.TEXT);
+        segTv = Ui.text(this, "TV", 15, Ui.TEXT);
+        for (TextView t : new TextView[]{segPc, segTv}) {
+            t.setGravity(Gravity.CENTER);
+            t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            seg.addView(t, new LinearLayout.LayoutParams(0, Ui.dp(this, 40), 1));
+        }
+        segPc.setOnClickListener(v -> setPadTarget(false));
+        segTv.setOnClickListener(v -> setPadTarget(true));
+        padPanel.addView(seg, Ui.lp(-1, -2));
+
+        padStatus = Ui.text(this, "", 13, Ui.MUTED);
+        padStatus.setGravity(Gravity.CENTER);
+        padStatus.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        padPanel.addView(padStatus, Ui.lp(-1, -2));
+
+        android.widget.FrameLayout padView = new android.widget.FrameLayout(this);
+        padView.setBackground(Ui.round(this, TvViews.body(), 24));
+        if (!Ui.night) padView.setElevation(Ui.dp(this, 2));
+        padHint = Ui.text(this, "", 13, Ui.MUTED);
+        padHint.setGravity(Gravity.CENTER);
+        padHint.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 16));
+        padView.addView(padHint, new android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        padPanel.addView(padView, new LinearLayout.LayoutParams(-1, 0, 1));
+        touch = new PadTouch(this, padView, on -> { if (!padTv) padHint.setText(on ? "Holding · move to drag · tap to drop" : pcHint()); });
+        padView.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) v.getParent().requestDisallowInterceptTouchEvent(true);
+            if (padTv) tvPad(e); else touch.onTouch(e);
+            return true;
+        });
+
+        LinearLayout bottom = Ui.hbox(this);
+        bottom.setPadding(0, Ui.dp(this, 10), 0, 0);
+        kbBtn = Ui.button(this, "⌨  Keyboard", Ui.ACCENT, v -> kb.toggle());
+        cursorBtn = Ui.button(this, "TV cursor", Ui.CARD2, v -> {
+            if (!ready()) return;
+            tv.cursorMode();
+            Ui.toast(this, "Sent. In the TV browser, swipes now move its cursor; tap the pad to click. Tap again to switch back.");
+        });
+        backBtn = Ui.button(this, "Back", Ui.CARD2, v -> send("KEY_RETURNS"));
+        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1);
+        l1.setMarginEnd(Ui.dp(this, 10));
+        bottom.addView(kbBtn, new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1));
+        bottom.addView(cursorBtn, l1);
+        bottom.addView(backBtn, new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1));
+        padPanel.addView(bottom, Ui.lp(-1, -2));
+
+        root.addView(padPanel, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(kb.keysView, Ui.lp(-1, -2));
+        padTv = Prefs.sp(this).getBoolean("tv_pad_tv", false);
+        setPadTarget(padTv);
+    }
+
+    private String pcHint() { return "Tap = click  ·  2-finger tap = right-click\n2 fingers = scroll  ·  Hold = pick up, tap again = drop"; }
+
+    private void togglePad() {
+        padShown = !padShown;
+        scroll.setVisibility(padShown ? View.GONE : View.VISIBLE);
+        padPanel.setVisibility(padShown ? View.VISIBLE : View.GONE);
+        padBtn.setText(padShown ? "Remote" : "Mouse");
+        if (!padShown) { kb.hide(); touch.release(); }
+        updatePad();
+    }
+
+    private void setPadTarget(boolean tvMode) {
+        if (padTv != tvMode && touch != null) touch.release();
+        padTv = tvMode;
+        Prefs.put(this, "tv_pad_tv", tvMode);
+        Ui.setBg(segPc, tvMode ? TvViews.key() : Ui.ACCENT, 18);
+        Ui.setBg(segTv, tvMode ? Ui.ACCENT : TvViews.key(), 18);
+        segPc.setTextColor(tvMode ? Ui.TEXT : Ui.WHITE);
+        segTv.setTextColor(tvMode ? Ui.WHITE : Ui.TEXT);
+        if (tvMode && kb.isShown()) kb.hide();
+        kbBtn.setVisibility(tvMode ? View.GONE : View.VISIBLE);
+        cursorBtn.setVisibility(tvMode ? View.VISIBLE : View.GONE);
+        backBtn.setVisibility(tvMode ? View.VISIBLE : View.GONE);
+        padHint.setText(tvMode ? "Swipe = arrows  ·  Tap = OK  ·  2-finger tap = Back" : pcHint());
+        updatePad();
+    }
+
+    private void updatePad() {
+        if (padStatus == null) return;
+        if (padTv) padStatus.setText(tv.isConnected() ? "Controlling the TV" : "Not connected to the TV");
+        else padStatus.setText(conn.isConnected() ? "Controlling " + conn.pcName()
+                : "Not connected to the laptop. Connect it from the home screen first.");
+    }
+
+    /** TV mode: each short swipe sends one arrow; tap = OK; two-finger tap = Back. */
+    private void tvPad(MotionEvent e) {
+        float step = 30 * density;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                tx = e.getX(); ty = e.getY(); tTravel = 0; tFingers = 1; tDown = System.currentTimeMillis();
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                tFingers = Math.max(tFingers, e.getPointerCount());
+                break;
+            case MotionEvent.ACTION_MOVE: {
+                if (e.getPointerCount() > 1) break;
+                float dx = e.getX() - tx, dy = e.getY() - ty;
+                if (Math.abs(dx) >= step && Math.abs(dx) >= Math.abs(dy)) {
+                    send(dx > 0 ? "KEY_RIGHT" : "KEY_LEFT");
+                    Ui.haptic(padPanel);
+                    tTravel += Math.abs(dx); tx = e.getX(); ty = e.getY();
+                } else if (Math.abs(dy) >= step) {
+                    send(dy > 0 ? "KEY_DOWN" : "KEY_UP");
+                    Ui.haptic(padPanel);
+                    tTravel += Math.abs(dy); tx = e.getX(); ty = e.getY();
+                }
+                break;
+            }
+            case MotionEvent.ACTION_UP: {
+                boolean tap = tTravel == 0 && Math.hypot(e.getX() - tx, e.getY() - ty) < 12 * density
+                        && System.currentTimeMillis() - tDown < 350;
+                if (tap) { Ui.haptic(padPanel); send(tFingers >= 2 ? "KEY_RETURNS" : "KEY_OK"); }
+                break;
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ phone volume keys → TV
+
+    @Override public void onBackPressed() {
+        if (kb != null && kb.isShown()) kb.hide();
+        else if (padShown) togglePad();
+        else super.onBackPressed();
+    }
+
+    @Override public void onState(int st) {
+        super.onState(st);
+        updatePad();
+    }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
-        if ((k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) && tv.isConnected()) {
+        if ((k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) && tv.isConnected() && !(padShown && !padTv)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN) tv.key(k == KeyEvent.KEYCODE_VOLUME_UP ? "KEY_VOLUMEUP" : "KEY_VOLUMEDOWN");
             return true;
         }

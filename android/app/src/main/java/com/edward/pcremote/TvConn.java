@@ -69,6 +69,8 @@ final class TvConn {
     volatile String status = "";
     volatile String watching = "";
     volatile int volume = -1;
+    /** Last app and input lists the TV sent (used by the shortcut buttons). */
+    volatile JSONArray apps, sources;
     /** Topic id the TV knows this phone by. */
     private String cid = "";
     private String method = "";
@@ -336,8 +338,10 @@ final class TvConn {
                 emit("volume", volume);
             }
         } else if (topic.endsWith("/sourcelist")) {
+            sources = listOf(json, "sourcelist", "sources", "list");
             emit("sources", json);
         } else if (topic.endsWith("/applist")) {
+            apps = listOf(json, "applist", "apps", "list");
             emit("apps", json);
         } else if (topic.endsWith("/getdeviceinfo")) {
             if (o == null) return;
@@ -345,6 +349,20 @@ final class TvConn {
             if (mac != null) setTvField(ctx, "mac", mac);
         }
     }
+
+    static JSONArray listOf(Object data, String... keys) {
+        if (data instanceof JSONArray) return (JSONArray) data;
+        if (data instanceof JSONObject) {
+            JSONObject o = (JSONObject) data;
+            for (String k : keys) if (o.optJSONArray(k) != null) return o.optJSONArray(k);
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) { JSONArray a = o.optJSONArray(it.next()); if (a != null) return a; }
+        }
+        return new JSONArray();
+    }
+
+    /** Sends the TV's "mouse keys" button: in the TV browser this switches the arrows to moving its cursor. */
+    void cursorMode() { key("KEY_LEFTMOUSEKEYS"); }
 
     private void askPin() {
         if (pinAsked && state == NEED_PIN) return;
