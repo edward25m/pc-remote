@@ -34,6 +34,7 @@ public class TouchpadActivity extends BaseActivity implements SensorEventListene
     private float airRemX, airRemY;
 
     private PadTouch touch;
+    private BtWidget bt;
 
     @SuppressLint("ClickableViewAccessibility")
     @Override protected void onCreate(Bundle b) {
@@ -43,6 +44,12 @@ public class TouchpadActivity extends BaseActivity implements SensorEventListene
         LinearLayout root = (LinearLayout) c.getParent();
         kb = new KeyboardBar(this);
         root.addView(kb.inputView, 1, Ui.lp(-1, -2)); // what you type shows at the top
+
+        // the laptop's Bluetooth speakers / headphones (hidden if none are paired)
+        bt = new BtWidget(this, Ui.CARD);
+        LinearLayout.LayoutParams btl = Ui.lp(-1, -2);
+        btl.bottomMargin = Ui.dp(this, 10);
+        c.addView(bt.view, btl);
 
         pad = new FrameLayout(this);
         pad.setBackground(Ui.round(this, Ui.CARD, 22));
@@ -120,6 +127,7 @@ public class TouchpadActivity extends BaseActivity implements SensorEventListene
     @Override protected void onResume() {
         super.onResume();
         QuickKeys.fill(this, (LinearLayout) quick.getChildAt(0)); // pick up changes from the editor
+        bt.refresh();
     }
 
     @Override protected void onPause() {
@@ -127,6 +135,16 @@ public class TouchpadActivity extends BaseActivity implements SensorEventListene
         if (air) setAir(false);
         touch.release();
         super.onPause();
+    }
+
+    @Override public void onState(int st) {
+        super.onState(st);
+        bt.onState(st);
+    }
+
+    @Override public void onMessage(String t, org.json.JSONObject m) {
+        super.onMessage(t, m);
+        bt.onMessage(t, m);
     }
 
     @Override public void onBackPressed() {

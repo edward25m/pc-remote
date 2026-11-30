@@ -37,12 +37,7 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
     private int pendingSc = -1, pendingPick = -2; // pendingPick: -2 none, -1 add new, else shortcut index
     private boolean wantApps, wantSources;
     private static final String[] DEFAULT_SC = {"Spotify", "Browser", "HDMI 3", "YouTube", "Cinejoy", "Sportika"};
-    // Bluetooth speaker on the laptop
-    private TextView btTitle, btSub, btBtn;
-    private TvViews.Key btIcon;
-    private Boolean btOn;
-    private boolean btBusy;
-    private JSONArray btDevs;
+    private BtWidget bt;
     // laptop / TV touchpad
     private View scroll;
     private LinearLayout padPanel;
@@ -110,7 +105,8 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
 
         // laptop's Bluetooth speaker: one-tap connect / disconnect
         body.addView(gap(12));
-        body.addView(buildBt(), Ui.lp(-1, -2));
+        bt = new BtWidget(this, TvViews.key());
+        body.addView(bt.view, Ui.lp(-1, -2));
 
         // inputs · home · apps
         body.addView(gap(18));
@@ -221,7 +217,7 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         if (TvConn.hasTv(this) && tv.state == TvConn.IDLE) tv.connect();
         render();
         if (tv.state == TvConn.NEED_PIN) askPin(false);
-        btRefresh();
+        bt.refresh();
     }
 
     @Override protected void onPause() {
@@ -740,128 +736,12 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
     @Override public void onState(int st) {
         super.onState(st);
         updatePad();
-        if (st == Conn.CONNECTED) btRefresh(); else renderBt();
+        bt.onState(st);
     }
 
     @Override public void onMessage(String t, JSONObject m) {
         super.onMessage(t, m);
-        if (t.equals("bt_msg")) Ui.toast(this, m.optString("msg"));
-        else if (t.equals("bt_list")) {
-            btDevs = m.optJSONArray("devs");
-            JSONObject d = findBt();
-            Boolean now = d == null ? null : d.optBoolean("on");
-            if (btBusy && now != null && !now.equals(btOn)) btBusy = false;
-            btOn = now;
-            renderBt();
-        }
-    }
-
-    // ------------------------------------------------------------------ Bluetooth speaker (laptop)
-
-    private String btName() { return Prefs.sp(this).getString("bt_speaker", "Geepas"); }
-
-    private JSONObject findBt() {
-        if (btDevs == null) return null;
-        String n = btName();
-        for (int i = 0; i < btDevs.length(); i++) {
-            JSONObject o = btDevs.optJSONObject(i);
-            if (o != null && o.optString("name").equalsIgnoreCase(n)) return o;
-        }
-        for (int i = 0; i < btDevs.length(); i++) {
-            JSONObject o = btDevs.optJSONObject(i);
-            if (o != null && o.optString("name").toLowerCase(java.util.Locale.US).contains(n.toLowerCase(java.util.Locale.US))) return o;
-        }
-        return null;
-    }
-
-    private LinearLayout buildBt() {
-        LinearLayout r = Ui.hbox(this);
-        r.setBackground(Ui.round(this, TvViews.key(), 20));
-        int p = Ui.dp(this, 10);
-        r.setPadding(p, p, p, p);
-        btIcon = new TvViews.Key(this, "bt", null, null, false, null);
-        btIcon.fill = TvViews.body();
-        btIcon.iconDp = 22;
-        btIcon.onTap = this::pickBt;
-        r.addView(btIcon, new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)));
-        LinearLayout txt = Ui.vbox(this);
-        txt.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 8), 0);
-        btTitle = Ui.text(this, "", 15, Ui.TEXT);
-        btTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        btTitle.setSingleLine(true);
-        btSub = Ui.text(this, "", 12, Ui.MUTED);
-        btSub.setSingleLine(true);
-        btSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        txt.addView(btTitle);
-        txt.addView(btSub);
-        txt.setOnClickListener(v -> pickBt());
-        r.addView(txt, new LinearLayout.LayoutParams(0, -2, 1));
-        btBtn = Ui.text(this, "", 14, Ui.WHITE);
-        btBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        btBtn.setGravity(Gravity.CENTER);
-        btBtn.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
-        btBtn.setOnClickListener(v -> { Ui.haptic(v); btToggle(); });
-        r.addView(btBtn, new LinearLayout.LayoutParams(-2, Ui.dp(this, 40)));
-        renderBt();
-        return r;
-    }
-
-    private void btRefresh() {
-        if (conn.isConnected()) conn.send(Conn.msg("bt_list"));
-        renderBt();
-    }
-
-    private void renderBt() {
-        if (btTitle == null) return;
-        btTitle.setText(btName());
-        boolean pc = conn.isConnected();
-        boolean on = Boolean.TRUE.equals(btOn);
-        String sub;
-        if (!pc) sub = "Laptop speaker · laptop not connected";
-        else if (btBusy) sub = on ? "Disconnecting…" : "Connecting…";
-        else if (btDevs == null) sub = "Checking…";
-        else if (btOn == null) sub = "Not paired with " + conn.pcName() + " · tap to pick another";
-        else sub = on ? "Connected to " + conn.pcName() : "Not connected";
-        btSub.setText(sub);
-        btIcon.ink = on && pc ? Ui.ACCENT_LIGHT : TvViews.icon();
-        btIcon.invalidate();
-        btBtn.setText(btBusy ? "…" : on ? "Disconnect" : "Connect");
-        btBtn.setBackground(Ui.round(this, on ? TvViews.body() : Ui.ACCENT, 20));
-        btBtn.setTextColor(on ? Ui.TEXT : Ui.WHITE);
-        btBtn.setAlpha(pc && btOn != null ? 1f : 0.45f);
-    }
-
-    private void btToggle() {
-        if (!conn.isConnected()) { Ui.toast(this, "Connect to the laptop first (home screen)"); return; }
-        if (btOn == null) { pickBt(); return; }
-        if (btBusy) return;
-        btBusy = true;
-        conn.send(Conn.msg("bt_audio", "name", btName(), "a", btOn ? "off" : "on"));
-        renderBt();
-        h.postDelayed(() -> { if (btBusy) { btBusy = false; btRefresh(); } }, 12000);
-    }
-
-    /** Choose which paired Bluetooth speaker/headphones the button controls. */
-    private void pickBt() {
-        if (!conn.isConnected()) { Ui.toast(this, "Connect to the laptop first (home screen)"); return; }
-        if (btDevs == null || btDevs.length() == 0) {
-            Ui.toast(this, btDevs == null ? "Still checking the laptop's Bluetooth devices…" : "No Bluetooth speakers or headphones are paired with the laptop");
-            btRefresh();
-            return;
-        }
-        String[] names = new String[btDevs.length()];
-        for (int i = 0; i < names.length; i++) {
-            JSONObject o = btDevs.optJSONObject(i);
-            names[i] = o.optString("name") + (o.optBoolean("on") ? "  · connected" : "");
-        }
-        new AlertDialog.Builder(this).setTitle("Which speaker should this button control?")
-                .setItems(names, (d, w) -> {
-                    Prefs.put(this, "bt_speaker", btDevs.optJSONObject(w).optString("name"));
-                    JSONObject o = findBt();
-                    btOn = o == null ? null : o.optBoolean("on");
-                    renderBt();
-                })
-                .setNegativeButton("Cancel", null).show();
+        bt.onMessage(t, m);
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {

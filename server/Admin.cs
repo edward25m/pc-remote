@@ -42,14 +42,45 @@ namespace PCRemote
             catch { return true; }
         }
 
+        /// <summary>Admin mode is ON when its Windows task exists (whether or not this copy happens to run as admin).</summary>
+        public static bool IsOn() => TaskExists();
+
         public static void Toggle()
         {
-            if (IsElevated() || TaskExists()) TurnOff(); else TurnOn();
+            if (IsOn()) TurnOff(); else TurnOn(false);
         }
 
-        static void TurnOn()
+        /// <summary>Starts the admin copy through the scheduled task (no prompt). Returns false if Windows refused.</summary>
+        public static bool RunTask()
+        {
+            try
+            {
+                var p = Process.Start(new ProcessStartInfo("schtasks", "/Run /TN \"" + TaskName + "\"")
+                { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
+                p.WaitForExit(8000);
+                return p.ExitCode == 0;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Guards against a restart loop: at most one hand-over to the admin copy per minute.</summary>
+        public static bool MayRelaunch()
+        {
+            try
+            {
+                Directory.CreateDirectory(Config.Dir);
+                string f = Path.Combine(Config.Dir, "relaunch.txt");
+                if (File.Exists(f) && long.TryParse(File.ReadAllText(f), out long t) && (DateTime.UtcNow - new DateTime(t)).TotalSeconds < 60) return false;
+                File.WriteAllText(f, DateTime.UtcNow.Ticks.ToString());
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static void TurnOn(bool firstTime)
         {
             var r = MessageBox.Show(
+                (firstTime ? "Start PC Remote as administrator every time? (Recommended)\n\n" : "") +
                 "Admin mode lets your phone control everything on this PC, including:\n" +
                 "  • admin windows like Task Manager and installers\n" +
                 "  • the \"Do you want to allow this app…\" (UAC) prompts\n\n" +
@@ -57,7 +88,7 @@ namespace PCRemote
                 "  1. start with Windows as administrator (no prompt each time), and\n" +
                 "  2. stop UAC prompts from dimming the screen. Windows blocks every remote-control app on the dimmed screen.\n\n" +
                 "Note: an undimmed UAC prompt is a little less protected against fake clicks from malicious programs. " +
-                "You can turn admin mode off again from this menu.\n\nWindows will ask for permission once. Turn on admin mode?",
+                "You can turn it off any time: right-click the PC Remote icon near the clock → Admin mode.\n\nWindows will ask for permission once. Turn on admin mode?",
                 "PC Remote: admin mode", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (r != DialogResult.Yes) return;
 

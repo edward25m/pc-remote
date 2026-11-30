@@ -10,6 +10,7 @@ namespace PCRemote
         public string Id = Guid.NewGuid().ToString("N");
         public string Name = Environment.MachineName;
         public bool FirewallDone;
+        public bool AdminAsked;
         public Dictionary<string, string> Allowed = new Dictionary<string, string>();
         public string LastUpdateCheck = "";
     }

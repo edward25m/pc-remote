@@ -33,8 +33,7 @@ namespace PCRemote
             }) { Checked = Autostart.IsOn() };
             var update = new ToolStripMenuItem("Check for updates", null, (s, e) => new Thread(() => Updater.CheckInteractive()) { IsBackground = true }.Start());
             var help = new ToolStripMenuItem("How to connect…", null, (s, e) => ShowHelp());
-            var admin = new ToolStripMenuItem("Admin mode (control admin windows && UAC prompts)…", null, (s, e) => Admin.Toggle())
-            { Checked = Admin.IsElevated() };
+            admin = new ToolStripMenuItem("Admin mode (control admin windows && UAC prompts)", null, (s, e) => Admin.Toggle());
             var fix = new ToolStripMenuItem("Fix connection problems", null, (s, e) => new Thread(() =>
             {
                 Firewall.Ensure();
@@ -45,7 +44,8 @@ namespace PCRemote
             var folder = new ToolStripMenuItem("Open log folder", null, (s, e) => { try { System.Diagnostics.Process.Start(Config.Dir); } catch { } });
             var exit = new ToolStripMenuItem("Exit", null, (s, e) => { icon.Visible = false; Environment.Exit(0); });
             menu.Items.AddRange(new ToolStripItem[] { title, status, new ToolStripSeparator(), rename, allowedMenu, autostart, admin, update, fix, help, folder, new ToolStripSeparator(), exit });
-            menu.Opening += (s, e) => { RefreshAllowed(); autostart.Checked = Autostart.IsOn(); };
+            menu.Opening += (s, e) => { RefreshAllowed(); autostart.Checked = Autostart.IsOn(); RefreshAdmin(); };
+            RefreshAdmin();
 
             icon = new NotifyIcon { Icon = Program.AppIcon(), Text = "PC Remote", ContextMenuStrip = menu, Visible = true };
             icon.DoubleClick += (s, e) => ShowHelp();
@@ -54,6 +54,14 @@ namespace PCRemote
             Server.Changed += () => Ui(UpdateStatus);
             Server.Start();
 
+            if (!Admin.IsElevated() && !Config.Data.AdminAsked)
+            {
+                Config.Data.AdminAsked = true;
+                Config.Save();
+                var t = new System.Windows.Forms.Timer { Interval = 4000 };
+                t.Tick += (s, e) => { t.Stop(); t.Dispose(); if (!Admin.IsOn()) Admin.TurnOn(true); };
+                t.Start();
+            }
             if (firstRun) Notify("PC Remote is running", "It lives here in the tray and starts with Windows. Open the PC Remote app on your phone to connect.");
             if (updated) Notify("PC Remote updated", "You're now on version " + Program.Version + ".");
 
@@ -61,6 +69,18 @@ namespace PCRemote
             timer.Tick += (s, e) => new Thread(() => Updater.CheckBackground()) { IsBackground = true }.Start();
             timer.Start();
             new Thread(() => { Thread.Sleep(60000); Updater.CheckBackground(); }) { IsBackground = true }.Start();
+        }
+
+        ToolStripMenuItem admin;
+
+        /// Tick = admin mode is switched on. The text says if this copy isn't running as admin yet.
+        void RefreshAdmin()
+        {
+            bool on = Admin.IsOn(), el = Admin.IsElevated();
+            admin.Checked = on;
+            admin.Text = !on ? "Admin mode: off (click to turn on)"
+                : el ? "Admin mode: on (click to turn off)"
+                : "Admin mode: on, but not running as admin yet (restart PC Remote)";
         }
 
         void Ui(Action a)

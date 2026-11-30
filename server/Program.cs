@@ -50,6 +50,15 @@ namespace PCRemote
                 }
 
                 Config.Load();
+
+                // Admin mode is on but this copy started normally (Start menu, after an update…):
+                // hand over to the admin copy via the scheduled task. No prompt needed.
+                if (!Admin.IsElevated() && Array.IndexOf(args, "--portable") < 0 && Admin.IsOn() && Admin.MayRelaunch())
+                {
+                    mutex.ReleaseMutex();
+                    if (Admin.RunTask()) return;
+                    mutex.WaitOne(0); // couldn't: carry on as a normal app
+                }
                 bool firstRun = Array.IndexOf(args, "--firstrun") >= 0;
                 if (firstRun || !Config.Data.FirewallDone) Firewall.Ensure();
 
