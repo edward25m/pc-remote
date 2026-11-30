@@ -15,6 +15,8 @@ public class InstallReceiver extends BroadcastReceiver {
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 c.startActivity(confirm);
             }
+        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            Ui.toast(c, "Update cancelled");
         } else if (status != PackageInstaller.STATUS_SUCCESS) {
             String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
             Ui.toast(c, "Update not installed" + (msg != null ? ": " + msg : ""));

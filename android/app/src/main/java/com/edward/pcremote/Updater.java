@@ -129,6 +129,8 @@ public final class Updater {
         Handler main = new Handler(Looper.getMainLooper());
 
         new Thread(() -> {
+            boolean committed = false;
+            PackageInstaller.Session s = null;
             try {
                 HttpURLConnection h = (HttpURLConnection) new URL(r.url).openConnection();
                 h.setInstanceFollowRedirects(true);
@@ -144,11 +146,13 @@ public final class Updater {
                 sp.setAppPackageName(a.getPackageName());
                 if (total > 0) sp.setSize(total);
                 int sid = pi.createSession(sp);
-                try (PackageInstaller.Session s = pi.openSession(sid);
-                     InputStream in = h.getInputStream();
+                s = pi.openSession(sid);
+                long got = 0;
+                // write the download into the install session; streams are closed BEFORE committing
+                try (InputStream in = h.getInputStream();
                      OutputStream out = s.openWrite("PCRemote.apk", 0, total > 0 ? total : -1)) {
                     byte[] buf = new byte[64 * 1024];
-                    long got = 0, last = 0;
+                    long last = 0;
                     int n;
                     while ((n = in.read(buf)) > 0) {
                         out.write(buf, 0, n);
@@ -164,15 +168,23 @@ public final class Updater {
                         }
                     }
                     s.fsync(out);
-                    out.close();
-                    Intent done = new Intent(a, InstallReceiver.class);
-                    int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-                    s.commit(PendingIntent.getBroadcast(a, 0, done, flags).getIntentSender());
                 }
-                main.post(() -> { dlg.dismiss(); Ui.toast(a, "Tap Update on the next screen to finish."); });
+                if (total > 0 && got < total) throw new java.io.IOException("download was cut off, try again");
+                Intent done = new Intent(a, InstallReceiver.class);
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                s.commit(PendingIntent.getBroadcast(a, 0, done, flags).getIntentSender());
+                committed = true;
             } catch (Exception e) {
-                main.post(() -> { dlg.dismiss(); Ui.toast(a, "Update failed: " + e.getMessage()); });
+                if (!committed && s != null) try { s.abandon(); } catch (Exception ignored) {}
+                if (!committed) {
+                    String why = e.getMessage() == null ? "check your connection" : e.getMessage();
+                    main.post(() -> { dlg.dismiss(); Ui.toast(a, "Update failed: " + why); });
+                    return;
+                }
+            } finally {
+                if (committed && s != null) try { s.close(); } catch (Exception ignored) {}
             }
+            main.post(() -> { dlg.dismiss(); Ui.toast(a, "Tap Update on the next screen to finish."); });
         }, "update-download").start();
     }
 }
