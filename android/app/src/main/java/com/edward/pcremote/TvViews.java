@@ -130,6 +130,11 @@ final class TvViews {
                 if (name.equals("right")) { path.moveTo(cx - r * 0.7f, cy - r * 1.4f); path.lineTo(cx + r * 0.7f, cy); path.lineTo(cx - r * 0.7f, cy + r * 1.4f); }
                 c.drawPath(path, p);
                 break;
+            case "bt":
+                path.moveTo(l + 7 * u, t + 7.5f * u); path.lineTo(l + 16.5f * u, t + 16 * u); path.lineTo(cx, t + 20.5f * u);
+                path.lineTo(cx, t + 3.5f * u); path.lineTo(l + 16.5f * u, t + 8 * u); path.lineTo(l + 7 * u, t + 16.5f * u);
+                c.drawPath(path, p);
+                break;
             case "plus":
                 c.drawLine(cx - 6 * u, cy, cx + 6 * u, cy, p);
                 c.drawLine(cx, cy - 6 * u, cx, cy + 6 * u, p);

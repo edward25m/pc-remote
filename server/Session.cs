@@ -287,11 +287,39 @@ namespace PCRemote
                         break;
                     }
 
+                // ---- Bluetooth speakers / headphones ----
+                case "bt_list":
+                    new Thread(SendBtList) { IsBackground = true }.Start();
+                    break;
+                case "bt_audio":
+                    {
+                        string name = m.S("name"), act = m.S("a", "toggle");
+                        new Thread(() =>
+                        {
+                            string msg;
+                            try { msg = BtAudio.Set(name, act); } catch (Exception ex) { msg = "Bluetooth error: " + ex.Message; }
+                            SendSafe(M("bt_msg", "msg", msg));
+                            // report the new state once Windows has had time to (dis)connect
+                            for (int i = 0; i < 4; i++) { Thread.Sleep(2500); SendBtList(); }
+                        }) { IsBackground = true }.Start();
+                        break;
+                    }
+
                 // ---- updates ----
                 case "upd_pc":
                     new Thread(() => Updater.UpdateFromPhone(this)) { IsBackground = true }.Start();
                     break;
             }
+        }
+
+        void SendBtList()
+        {
+            try
+            {
+                var list = BtAudio.List().Select(d => (object)new Dictionary<string, object> { ["name"] = d.Name, ["on"] = d.Connected }).ToList();
+                SendSafe(M("bt_list", "devs", list));
+            }
+            catch (Exception ex) { SendSafe(M("bt_list", "devs", new List<object>(), "err", ex.Message)); }
         }
 
         // ---------------- power ----------------
