@@ -121,6 +121,7 @@ public class MainActivity extends BaseActivity {
         addTile(grid, "📁", "Files", FilesActivity.class);
         addTile(grid, "⭐", "My buttons & apps", CustomActivity.class);
         addTile(grid, "⚡", "Power", PowerActivity.class);
+        addTile(grid, "📺", "TV remote", TvActivity.class);
         root.addView(grid, Ui.lp(-1, -2));
 
         TextView ver = Ui.text(this, "PC Remote " + Updater.currentVersion(this), 12, Ui.MUTED);
@@ -133,7 +134,7 @@ public class MainActivity extends BaseActivity {
     }
 
     private void addTile(GridLayout grid, String icon, String label, Class<?> cls) {
-        boolean always = cls == CustomActivity.class;
+        boolean always = cls == CustomActivity.class || cls == TvActivity.class;
         LinearLayout t = Ui.tile(this, icon, label, v -> {
             if (!always && !conn.isConnected()) { Ui.toast(this, "Connect to a PC first"); return; }
             startActivity(new Intent(this, cls));

@@ -13,6 +13,15 @@ File transfers and screen streaming stay on the local link (no mobile data).
 3. Put both on the same Wi-Fi (or connect the PC to the phone's hotspot) and open the app. Click **Allow** on the PC the first time.
 4. **Bluetooth:** pair the phone with the PC once in Windows Settings → Bluetooth & devices, then pick the PC under Bluetooth in **Switch PC**.
 
+## TV remote (Hisense VIDAA)
+The **TV remote** tile controls a Hisense VIDAA TV straight from the phone over Wi-Fi (the PC isn't needed):
+power, arrows/OK, Home, Back, Menu, volume, channels, playback, numbers, colour keys, inputs and apps.
+1. Put the phone on the same Wi-Fi as the TV, open **TV remote** and tap your TV.
+2. Type the code the TV shows (only the first time).
+3. Newer VIDAA TVs also need Hisense's certificate: install the free **VIDAA** app from the Play Store, then
+   **⋮ → TV settings → Get it from the VIDAA app**. Older TVs don't need it.
+4. To switch the TV on from the phone, turn on **Wake on LAN / Wake on Wireless Network** in the TV's settings.
+
 ## Updates
 The phone app: Settings → Update this app (shows the size first) or the blue banner on the home screen.
 The PC program: tray icon → Check for updates, or from the phone: Settings → Update the PC program.
