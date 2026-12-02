@@ -1,7 +1,7 @@
 # PC Remote
 
 Control a Windows PC from an Android phone over Wi-Fi, the phone's hotspot or Bluetooth.
-Mouse, keyboard, air mouse, media keys, live screen with touch control, full file access, shared
+Mouse, keyboard, number pad, media keys, live screen with touch control, full file access, shared
 clipboard, power controls, custom buttons and a notification bar with quick buttons.
 File transfers and screen streaming stay on the local link (no mobile data).
 

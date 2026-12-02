@@ -7,6 +7,8 @@ import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -36,7 +38,10 @@ public final class QuickKeys {
         }
     }
 
-    public static final List<String> DEFAULT = Arrays.asList("alttab", "altf4", "win", "esc", "tab", "enter", "copy", "paste", "undo");
+    public static final List<String> DEFAULT = Arrays.asList("alttab", "altf4", "windesk", "esc", "enter", "copy", "paste", "undo",
+            "play", "f5", "closetab", "snip", "win");
+    /** Added once to people's existing strips (things most people use several times a day). */
+    private static final List<String> ADDED_V2 = Arrays.asList("windesk", "play", "f5", "closetab", "snip");
 
     private QuickKeys() {}
 
@@ -63,7 +68,7 @@ public final class QuickKeys {
         l.add(new Item("up", "↑", g, "up", 0));
         l.add(new Item("down", "↓", g, "down", 0));
         l.add(new Item("right", "→", g, "right", 0));
-        l.add(new Item("f5", "F5", g, "f5", 0));
+        l.add(new Item("f5", "Refresh", g, "f5", 0));
         l.add(new Item("f11", "F11", g, "f11", 0));
         l.add(new Item("prtsc", "PrtSc", g, "prtsc", 0));
         g = "Editing";
@@ -88,6 +93,7 @@ public final class QuickKeys {
         l.add(new Item("emoji", "Emoji", g, "win+.", 0));
         l.add(new Item("settings", "Settings", g, "win+i", 0));
         l.add(new Item("altenter", "Alt+Enter (full screen)", g, "alt+enter", 0));
+        l.add(new Item("winp", "Screens (Win+P)", g, "win+p", 0));
         g = "Media";
         l.add(new Item("play", "Play/Pause", g, "play", 0));
         l.add(new Item("volup", "Vol +", g, "volup", 0));
@@ -122,6 +128,11 @@ public final class QuickKeys {
         if (s == null) return new ArrayList<>(DEFAULT);
         List<String> l = new ArrayList<>();
         if (!s.isEmpty()) Collections.addAll(l, s.split(","));
+        if (!Prefs.sp(c).getBoolean("quick_v2", false)) {
+            for (String id : ADDED_V2) if (!l.contains(id)) l.add(id);
+            setSelected(c, l);
+            Prefs.put(c, "quick_v2", true);
+        }
         return l;
     }
 
@@ -165,41 +176,107 @@ public final class QuickKeys {
         if (vks != null) Conn.get().keys(Keys.toArray(vks));
     }
 
-    /** Builds the scrollable row of chips. */
-    public static HorizontalScrollView row(Activity a) {
-        HorizontalScrollView hs = new HorizontalScrollView(a);
-        hs.setHorizontalScrollBarEnabled(false);
-        LinearLayout r = Ui.hbox(a);
-        r.setPadding(0, Ui.dp(a, 8), 0, 0);
-        hs.addView(r);
-        fill(a, r);
-        return hs;
+    /**
+     * Builds the shortcut strip: one scrollable line of chips with a ▲ button at the end.
+     * Tapping ▲ opens all your shortcuts as a small grid (▼ folds it back). Call {@link #refresh} to rebuild it.
+     */
+    public static LinearLayout row(Activity a) {
+        LinearLayout strip = Ui.vbox(a);
+        strip.setPadding(0, Ui.dp(a, 8), 0, 0);
+        refresh(a, strip);
+        return strip;
     }
 
-    public static void fill(Activity a, LinearLayout r) {
-        r.removeAllViews();
+    public static void refresh(Activity a, LinearLayout strip) {
+        strip.removeAllViews();
+        boolean open = Prefs.sp(a).getBoolean("quick_open", false);
+        List<View> chips = new ArrayList<>();
         for (String id : selected(a)) {
             Item it = find(a, id);
             if (it == null) continue;
-            TextView t = chip(a, r, it.label);
+            TextView t = chip(a, it.label);
             t.setOnClickListener(v -> { Ui.haptic(v); run(a, it); });
             if (it.switchMod != 0) t.setOnLongClickListener(v -> { Ui.haptic(v); switchTap(it.switchMod, true); return true; });
+            chips.add(t);
         }
-        TextView edit = chip(a, r, "✎ Edit");
+        TextView edit = chip(a, "✎ Edit");
         edit.setTextColor(Ui.ACCENT_LIGHT);
         edit.setOnClickListener(v -> a.startActivity(new Intent(a, QuickKeysActivity.class)));
+        chips.add(edit);
+
+        TextView toggle = chip(a, open ? "▼" : "▲");
+        toggle.setTextColor(Ui.ACCENT_LIGHT);
+        toggle.setMinWidth(Ui.dp(a, 48));
+        toggle.setOnClickListener(v -> {
+            Ui.haptic(v);
+            Prefs.put(a, "quick_open", !Prefs.sp(a).getBoolean("quick_open", false));
+            refresh(a, strip);
+        });
+
+        if (open) {
+            Flow f = new Flow(a, Ui.dp(a, 8));
+            for (View c : chips) f.addView(c);
+            f.addView(toggle);
+            strip.addView(f, Ui.lp(-1, -2));
+        } else {
+            LinearLayout line = Ui.hbox(a);
+            HorizontalScrollView hs = new HorizontalScrollView(a);
+            hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout r = Ui.hbox(a);
+            for (View c : chips) {
+                LinearLayout.LayoutParams lp = Ui.lp(-2, -2);
+                lp.setMarginEnd(Ui.dp(a, 8));
+                r.addView(c, lp);
+            }
+            hs.addView(r);
+            line.addView(hs, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout.LayoutParams tl = Ui.lp(-2, -2);
+            tl.setMarginStart(Ui.dp(a, 4));
+            line.addView(toggle, tl);
+            strip.addView(line, Ui.lp(-1, -2));
+        }
     }
 
-    private static TextView chip(Activity a, LinearLayout r, String label) {
+    private static TextView chip(Activity a, String label) {
         TextView t = Ui.text(a, label, 14, Ui.TEXT);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setGravity(Gravity.CENTER);
         t.setMinWidth(Ui.dp(a, 52));
+        t.setSingleLine(true);
         t.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
         Ui.setBg(t, Ui.CARD2, 12);
-        LinearLayout.LayoutParams lp = Ui.lp(-2, -2);
-        lp.setMarginEnd(Ui.dp(a, 8));
-        r.addView(t, lp);
         return t;
+    }
+
+    /** Lays children out left to right, wrapping onto new lines. */
+    static final class Flow extends ViewGroup {
+        private final int gap;
+        Flow(Context c, int gap) { super(c); this.gap = gap; }
+
+        @Override protected void onMeasure(int wSpec, int hSpec) {
+            int max = MeasureSpec.getSize(wSpec);
+            int x = 0, y = 0, lineH = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View c = getChildAt(i);
+                c.measure(MeasureSpec.makeMeasureSpec(max, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                int w = c.getMeasuredWidth(), h = c.getMeasuredHeight();
+                if (x > 0 && x + w > max) { x = 0; y += lineH + gap; lineH = 0; }
+                x += w + gap;
+                lineH = Math.max(lineH, h);
+            }
+            setMeasuredDimension(max, y + lineH);
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int max = r - l, x = 0, y = 0, lineH = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View c = getChildAt(i);
+                int w = c.getMeasuredWidth(), h = c.getMeasuredHeight();
+                if (x > 0 && x + w > max) { x = 0; y += lineH + gap; lineH = 0; }
+                c.layout(x, y, x + w, y + h);
+                x += w + gap;
+                lineH = Math.max(lineH, h);
+            }
+        }
     }
 }

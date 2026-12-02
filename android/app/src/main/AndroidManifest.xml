@@ -52,7 +52,8 @@
         <activity android:name=".TouchpadActivity"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".MediaActivity" />
-        <activity android:name=".TvActivity" />
+        <activity android:name=".TvActivity"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".TvSetupActivity" />
         <activity android:name=".PowerActivity" />
         <activity android:name=".ScreenActivity"

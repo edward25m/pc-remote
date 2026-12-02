@@ -33,6 +33,10 @@ public class KeyboardBar {
     private final List<TextView> modViews = new ArrayList<>();
     private final Activity a;
     private boolean suppress, shown;
+    /** Told when the keyboard opens or closes, so the screen can make room for the touchpad. */
+    public interface OnShown { void changed(boolean shown); }
+    private OnShown onShown;
+    public void setOnShown(OnShown l) { onShown = l; }
 
     /** An EditText whose cursor always stays at the end, so what you see matches what the PC received. */
     static final class EndEditText extends EditText {
@@ -63,7 +67,7 @@ public class KeyboardBar {
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
-        input.setMaxLines(3);
+        input.setMaxLines(2);
         input.setVerticalScrollBarEnabled(true);
         input.setGravity(Gravity.TOP | Gravity.START);
         inputView.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
@@ -97,6 +101,9 @@ public class KeyboardBar {
         LinearLayout keys = Ui.hbox(a);
         keys.setPadding(Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 6), Ui.dp(a, 6));
         keysView.addView(keys);
+        TextView close = keyView(keys, "⌄");
+        close.setTextColor(Ui.ACCENT_LIGHT);
+        close.setOnClickListener(v -> { Ui.haptic(v); hide(); });
         mod(keys, "Ctrl", Keys.CTRL);
         mod(keys, "Alt", Keys.ALT);
         mod(keys, "Shift", Keys.SHIFT);
@@ -201,6 +208,7 @@ public class KeyboardBar {
             InputMethodManager imm = (InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE);
             imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
         }, 150);
+        if (onShown != null) onShown.changed(true);
     }
 
     public void hide() {
@@ -210,6 +218,7 @@ public class KeyboardBar {
         inputView.setVisibility(View.GONE);
         keysView.setVisibility(View.GONE);
         clearField(); // the box keeps your text while you type, and starts empty next time
+        if (onShown != null) onShown.changed(false);
     }
 
     public void toggle() { if (shown) hide(); else show(); }

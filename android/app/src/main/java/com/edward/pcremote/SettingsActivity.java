@@ -39,7 +39,7 @@ public class SettingsActivity extends BaseActivity {
                 Prefs.sp(this).getBoolean("auto_mouse", true), on -> Prefs.put(this, "auto_mouse", on)), lp());
 
         box.addView(Ui.section(this, "Quick keys row"));
-        box.addView(link("Choose quick keys", "The always-visible row on the Mouse and Screen pages: Alt+Tab, Alt+F4, Win, copy/paste… or make your own",
+        box.addView(link("Choose quick keys", "The shortcut strip on the Mouse and Screen pages (tap ▲ on it to see them all): Alt+Tab, Alt+F4, Win, copy/paste… or make your own",
                 () -> startActivity(new Intent(this, QuickKeysActivity.class))), lp());
 
         box.addView(Ui.section(this, "Notification bar"));
@@ -54,9 +54,10 @@ public class SettingsActivity extends BaseActivity {
                 Prefs.clipSync(this), on -> { Prefs.put(this, "clip_sync", on); conn.send(Conn.msg("clipsync", "on", on)); }), lp());
 
         box.addView(Ui.section(this, "Mouse"));
+        box.addView(toggle("Vibrate on tap", "A short buzz when you tap a button or click on the touchpad", Prefs.vibrate(this),
+                on -> Prefs.put(this, "vibrate", on)), lp());
         box.addView(slider("Touchpad speed", "mouse_speed", Prefs.mouseSpeed(this)), lp());
         box.addView(slider("Scroll speed", "scroll_speed", Prefs.scrollSpeed(this)), lp());
-        box.addView(slider("Air mouse speed", "air_speed", Prefs.airSpeed(this)), lp());
         box.addView(toggle("Reverse scrolling", "Two-finger scroll moves the other way", Prefs.invertScroll(this),
                 on -> Prefs.put(this, "invert_scroll", on)), lp());
 

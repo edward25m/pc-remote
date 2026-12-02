@@ -43,7 +43,7 @@ public final class Prefs {
     public static String volMode(Context c) { return sp(c).getString("vol_mode", "app"); } // off | app | always
     public static boolean clipSync(Context c) { return sp(c).getBoolean("clip_sync", true); }
     public static int mouseSpeed(Context c) { return sp(c).getInt("mouse_speed", 50); }
-    public static int airSpeed(Context c) { return sp(c).getInt("air_speed", 50); }
+    public static boolean vibrate(Context c) { return sp(c).getBoolean("vibrate", true); }
     public static int scrollSpeed(Context c) { return sp(c).getInt("scroll_speed", 50); }
     public static int screenQuality(Context c) { return sp(c).getInt("screen_q", 1); } // 0 low .. 3 best
     public static String mediaDefault(Context c) { return sp(c).getString("media_default", "ask"); } // ask | pc | phone

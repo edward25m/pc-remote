@@ -99,6 +99,7 @@ final class PadTouch {
                     if (tap) { Conn.get().click("l", "up"); holding = false; hl.onHolding(false); Ui.haptic(pad); }
                 } else if (!holding && tap) {
                     Conn.get().click(maxFingers >= 3 ? "m" : maxFingers == 2 ? "r" : "l", "click");
+                    Ui.haptic(pad);
                 }
                 break;
             }

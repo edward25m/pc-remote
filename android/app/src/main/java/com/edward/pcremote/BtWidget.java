@@ -101,8 +101,13 @@ final class BtWidget {
 
     private int count() { return devs == null ? 0 : devs.length(); }
 
+    private boolean hidden;
+
+    /** Keeps the widget out of the way (e.g. while the keyboard is open). */
+    void setHidden(boolean h) { hidden = h; render(); }
+
     private void render() {
-        boolean show = conn.isConnected() && count() > 0;
+        boolean show = !hidden && conn.isConnected() && count() > 0;
         view.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show) {
             if (count() == 1) {

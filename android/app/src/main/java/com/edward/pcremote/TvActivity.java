@@ -37,11 +37,20 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
     private int pendingSc = -1, pendingPick = -2; // pendingPick: -2 none, -1 add new, else shortcut index
     private boolean wantApps, wantSources;
     private static final String[] DEFAULT_SC = {"Spotify", "Browser", "HDMI 3", "YouTube", "Cinejoy", "Sportika"};
+    /** Home-screen web shortcuts: they aren't apps, so they open as websites. */
+    private static final String[][] WEB_SC = {{"cinejoy", "https://cinejoy.pk/"}, {"sportika", "https://sportika.net/"}};
+    private AlertDialog typeDialog;
+    private long typeClosedAt;
+    private boolean cursorOn;
+    private float cAnchorX, cAnchorY;
+    private long cLastT;
+    private LinearLayout segBox, padBottom;
     private BtWidget bt;
     // laptop / TV touchpad
     private View scroll;
     private LinearLayout padPanel;
     private TextView padBtn, padStatus, padHint, segPc, segTv, kbBtn, cursorBtn, backBtn;
+    private View titleBar;
     private KeyboardBar kb;
     private PadTouch touch;
     private boolean padShown, padTv;
@@ -60,6 +69,7 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         }
         LinearLayout c = Ui.screen(this, "TV remote", true);
         padBtn = Ui.barButton(this, "Mouse", v -> togglePad());
+        titleBar = Ui.bar(this);
         Ui.barButton(this, "⋮", v -> menu());
         density = getResources().getDisplayMetrics().density;
         TvViews.Fire f = this::send;
@@ -113,7 +123,8 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         body.addView(keyRow(64,
                 labelled(tap("input", () -> { if (ready()) { wantSources = true; tv.requestSources(); } }), "Inputs"),
                 labelled(key("home", "KEY_HOME", false), "Home"),
-                labelled(tap("apps", () -> { if (ready()) { wantApps = true; tv.requestApps(); } }), "Apps")));
+                labelled(tap("apps", () -> { if (ready()) { wantApps = true; tv.requestApps(); } }), "Apps"),
+                labelled(tap("keyboard", this::typeToTv), "Type")));
 
         // d-pad
         body.addView(gap(18));
@@ -251,6 +262,11 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
                 int v = (Integer) data;
                 if (v >= 0) volRocker.setValue(String.valueOf(v));
                 break;
+            case "textbox":
+                // a text box opened on the TV (search, browser address bar…): bring up the phone keyboard
+                if (data != null && (typeDialog == null || !typeDialog.isShowing())
+                        && System.currentTimeMillis() - typeClosedAt > 4000) typeToTv();
+                break;
         }
     }
 
@@ -385,12 +401,29 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
     // ------------------------------------------------------------------ shortcuts
 
     private JSONArray loadSc() {
+        JSONArray a = null;
         try {
             String j = Prefs.sp(this).getString("tv_shortcuts", null);
-            if (j != null) return new JSONArray(j);
+            if (j != null) a = new JSONArray(j);
         } catch (Exception ignored) {}
-        JSONArray a = new JSONArray();
-        for (String l : DEFAULT_SC) { JSONObject o = new JSONObject(); try { o.put("label", l); } catch (Exception ignored) {} a.put(o); }
+        boolean fresh = a == null;
+        if (fresh) {
+            a = new JSONArray();
+            for (String l : DEFAULT_SC) { JSONObject o = new JSONObject(); try { o.put("label", l); } catch (Exception ignored) {} a.put(o); }
+        }
+        // Cinejoy and Sportika are web shortcuts on the TV's home screen, not apps: open them as websites (once)
+        if (fresh || !Prefs.sp(this).getBoolean("tv_web_v1", false)) {
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null || !o.optString("web").isEmpty()) continue;
+                for (String[] w : WEB_SC) if (norm(o.optString("label")).equals(w[0])) {
+                    o.remove("app"); o.remove("source");
+                    try { o.put("web", w[1]); } catch (Exception ignored) {}
+                }
+            }
+            saveSc(a);
+            Prefs.put(this, "tv_web_v1", true);
+        }
         return a;
     }
 
@@ -428,6 +461,7 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         if (!ready()) return;
         JSONObject sc = loadSc().optJSONObject(i);
         if (sc == null) return;
+        if (!sc.optString("web").isEmpty()) { tv.openWeb(sc.optString("label"), sc.optString("web")); Ui.toast(this, "Opening " + sc.optString("label")); return; }
         if (sc.optJSONObject("app") != null) { tv.launch(sc.optJSONObject("app")); Ui.toast(this, "Opening " + sc.optString("label")); return; }
         if (sc.optJSONObject("source") != null) { tv.source(sc.optJSONObject("source")); Ui.toast(this, "Switching to " + sc.optString("label")); return; }
         // not linked yet: look it up in the TV's apps and inputs by name
@@ -494,7 +528,7 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
     private void link(JSONArray a, int i, JSONObject app, JSONObject source, boolean open) {
         try {
             JSONObject sc = a.getJSONObject(i);
-            sc.remove("app"); sc.remove("source");
+            sc.remove("app"); sc.remove("source"); sc.remove("web");
             if (app != null) sc.put("app", app);
             if (source != null) sc.put("source", source);
         } catch (Exception ignored) {}
@@ -516,6 +550,8 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         if (isFinishing()) return;
         List<String> labels = new ArrayList<>();
         List<JSONObject[]> targets = new ArrayList<>();
+        labels.add("🌐  A website…");
+        targets.add(null);
         JSONArray ap = tv.apps, src = tv.sources;
         if (src != null) for (int k = 0; k < src.length(); k++) {
             JSONObject o = src.optJSONObject(k);
@@ -537,6 +573,7 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         new AlertDialog.Builder(this).setTitle(title)
                 .setItems(labels.toArray(new String[0]), (d, w) -> {
                     JSONObject[] t = targets.get(w);
+                    if (t == null) { askWeb(i); return; }
                     JSONArray arr = loadSc();
                     int idx = i;
                     if (idx < 0) {
@@ -555,8 +592,10 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
     private void editShortcut(int i) {
         JSONArray a = loadSc();
         String label = a.optJSONObject(i).optString("label");
-        String[] items = {"Change what it opens", "Rename", "Move left", "Remove"};
-        new AlertDialog.Builder(this).setTitle(label).setItems(items, (d, w) -> {
+        String[] items = {"Change what it opens", "Open a website instead", "Rename", "Move left", "Remove"};
+        new AlertDialog.Builder(this).setTitle(label).setItems(items, (d, w0) -> {
+            int w = w0 == 0 ? 0 : w0 == 1 ? -1 : w0 - 1;
+            if (w == -1) { askWeb(i); return; }
             if (w == 0) { if (ready()) pickTarget(i); }
             else if (w == 1) {
                 EditText e = new EditText(this);
@@ -588,6 +627,80 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         }).show();
     }
 
+    /** i = shortcut to point at a website, or -1 to add a new website shortcut. */
+    private void askWeb(int i) {
+        JSONArray a = loadSc();
+        JSONObject cur = i >= 0 ? a.optJSONObject(i) : null;
+        LinearLayout box = Ui.vbox(this);
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 8), Ui.dp(this, 20), 0);
+        EditText name = new EditText(this);
+        name.setHint("Name (e.g. Cinejoy)");
+        if (cur != null) name.setText(cur.optString("label"));
+        EditText url = new EditText(this);
+        url.setHint("Web address (e.g. cinejoy.pk)");
+        url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        if (cur != null) url.setText(cur.optString("web"));
+        box.addView(name);
+        box.addView(url);
+        new AlertDialog.Builder(this).setTitle("Open a website").setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    String u = url.getText().toString().trim();
+                    if (u.isEmpty()) return;
+                    if (!u.matches("(?i)^[a-z]+://.*")) u = "https://" + u;
+                    String n = name.getText().toString().trim();
+                    if (n.isEmpty()) n = android.net.Uri.parse(u).getHost() == null ? u : android.net.Uri.parse(u).getHost();
+                    JSONArray arr = loadSc();
+                    try {
+                        JSONObject o = i >= 0 ? arr.getJSONObject(i) : new JSONObject();
+                        o.remove("app"); o.remove("source");
+                        o.put("label", n);
+                        o.put("web", u);
+                        if (i < 0) arr.put(o);
+                    } catch (Exception ignored) {}
+                    saveSc(arr);
+                    fillShortcuts();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    // ------------------------------------------------------------------ typing on the TV
+
+    /** A text box on the phone: what you type is sent into the text box that's open on the TV. */
+    private void typeToTv() {
+        if (!ready()) return;
+        if (typeDialog != null && typeDialog.isShowing()) return;
+        EditText e = new EditText(this);
+        e.setHint("Type here, then Send");
+        e.setTextSize(18);
+        e.setSingleLine(true);
+        e.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        LinearLayout box = Ui.vbox(this);
+        int p = Ui.dp(this, 20);
+        box.setPadding(p, Ui.dp(this, 8), p, 0);
+        box.addView(e);
+        TextView tip = Ui.text(this, "First select a search bar or text box on the TV (it may open by itself). Then type here and tap Send.", 12, Ui.MUTED);
+        tip.setPadding(0, Ui.dp(this, 6), 0, 0);
+        box.addView(tip);
+        typeDialog = new AlertDialog.Builder(this)
+                .setTitle("Type on the TV")
+                .setView(box)
+                .setPositiveButton("Send", (d, w) -> sendText(e, false))
+                .setNeutralButton("Send + OK", (d, w) -> sendText(e, true))
+                .setNegativeButton("Close", null)
+                .create();
+        typeDialog.setOnDismissListener(d -> typeClosedAt = System.currentTimeMillis());
+        e.setOnEditorActionListener((v, id, ev) -> { sendText(e, false); typeDialog.dismiss(); return true; });
+        typeDialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        typeDialog.show();
+        e.requestFocus();
+    }
+
+    private void sendText(EditText e, boolean thenOk) {
+        String s = e.getText().toString();
+        if (!s.isEmpty() && tv.isConnected()) tv.text(s);
+        if (thenOk) h.postDelayed(() -> send("KEY_OK"), 400);
+    }
+
     // ------------------------------------------------------------------ touchpad (laptop or TV)
 
     @SuppressLint("ClickableViewAccessibility")
@@ -602,6 +715,7 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
 
         // which device the pad controls
         LinearLayout seg = Ui.hbox(this);
+        segBox = seg;
         seg.setBackground(Ui.round(this, TvViews.key(), 22));
         int sp = Ui.dp(this, 4);
         seg.setPadding(sp, sp, sp, sp);
@@ -637,23 +751,38 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         });
 
         LinearLayout bottom = Ui.hbox(this);
+        padBottom = bottom;
         bottom.setPadding(0, Ui.dp(this, 10), 0, 0);
-        kbBtn = Ui.button(this, "⌨  Keyboard", Ui.ACCENT, v -> kb.toggle());
+        kbBtn = Ui.button(this, "⌨  Keyboard", Ui.ACCENT, v -> { if (padTv) typeToTv(); else kb.toggle(); });
         cursorBtn = Ui.button(this, "TV cursor", Ui.CARD2, v -> {
             if (!ready()) return;
             tv.cursorMode();
-            Ui.toast(this, "Sent. In the TV browser, swipes now move its cursor; tap the pad to click. Tap again to switch back.");
+            cursorOn = !cursorOn;
+            styleCursor();
+            Ui.toast(this, cursorOn ? "TV cursor on: slide on the pad to move it (faster slides go further), tap to click."
+                    : "TV cursor off: swipes are arrow keys again.");
         });
         backBtn = Ui.button(this, "Back", Ui.CARD2, v -> send("KEY_RETURNS"));
         LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1);
         l1.setMarginEnd(Ui.dp(this, 10));
-        bottom.addView(kbBtn, new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1));
+        LinearLayout.LayoutParams l0 = new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1);
+        l0.setMarginEnd(Ui.dp(this, 10));
+        bottom.addView(kbBtn, l0);
         bottom.addView(cursorBtn, l1);
         bottom.addView(backBtn, new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1));
         padPanel.addView(bottom, Ui.lp(-1, -2));
 
         root.addView(padPanel, new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(kb.keysView, Ui.lp(-1, -2));
+        // while typing to the laptop, only the touchpad stays so it keeps a usable size
+        kb.setOnShown(on -> {
+            int vis = on ? View.GONE : View.VISIBLE;
+            titleBar.setVisibility(vis);
+            segBox.setVisibility(vis);
+            padStatus.setVisibility(vis);
+            padBottom.setVisibility(vis);
+            padHint.setVisibility(vis);
+        });
         padTv = Prefs.sp(this).getBoolean("tv_pad_tv", false);
         setPadTarget(padTv);
     }
@@ -678,11 +807,21 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         segPc.setTextColor(tvMode ? Ui.TEXT : Ui.WHITE);
         segTv.setTextColor(tvMode ? Ui.WHITE : Ui.TEXT);
         if (tvMode && kb.isShown()) kb.hide();
-        kbBtn.setVisibility(tvMode ? View.GONE : View.VISIBLE);
+        kbBtn.setText(tvMode ? "⌨  Type" : "⌨  Keyboard");
         cursorBtn.setVisibility(tvMode ? View.VISIBLE : View.GONE);
         backBtn.setVisibility(tvMode ? View.VISIBLE : View.GONE);
-        padHint.setText(tvMode ? "Swipe = arrows  ·  Tap = OK  ·  2-finger tap = Back" : pcHint());
+        styleCursor();
         updatePad();
+    }
+
+    private void styleCursor() {
+        if (cursorBtn == null) return;
+        cursorBtn.setText(cursorOn ? "Cursor ON" : "TV cursor");
+        Ui.setBg(cursorBtn, cursorOn ? Ui.ACCENT : Ui.CARD2, 14);
+        cursorBtn.setTextColor(cursorOn ? Ui.WHITE : Ui.TEXT);
+        if (padTv) padHint.setText(cursorOn ? "Slide = move the TV cursor  ·  Tap = click  ·  2-finger tap = Back"
+                : "Swipe = arrows  ·  Tap = OK  ·  2-finger tap = Back");
+        else padHint.setText(pcHint());
     }
 
     private void updatePad() {
@@ -694,6 +833,7 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
 
     /** TV mode: each short swipe sends one arrow; tap = OK; two-finger tap = Back. */
     private void tvPad(MotionEvent e) {
+        if (cursorOn) { tvCursor(e); return; }
         float step = 30 * density;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -720,6 +860,49 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
                 boolean tap = tTravel == 0 && Math.hypot(e.getX() - tx, e.getY() - ty) < 12 * density
                         && System.currentTimeMillis() - tDown < 350;
                 if (tap) { Ui.haptic(padPanel); send(tFingers >= 2 ? "KEY_RETURNS" : "KEY_OK"); }
+                break;
+            }
+        }
+    }
+
+    /**
+     * TV cursor mode: the TV moves its browser cursor a small step per arrow, so the pad sends arrows in
+     * small steps, both directions at once for diagonals, and more of them the faster you slide.
+     */
+    private void tvCursor(MotionEvent e) {
+        float step = 9 * density;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                cAnchorX = tx = e.getX(); cAnchorY = ty = e.getY(); tTravel = 0; tFingers = 1;
+                tDown = cLastT = System.currentTimeMillis();
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                tFingers = Math.max(tFingers, e.getPointerCount());
+                break;
+            case MotionEvent.ACTION_MOVE: {
+                if (e.getPointerCount() > 1) break;
+                long now = System.currentTimeMillis();
+                float dx = e.getX() - cAnchorX, dy = e.getY() - cAnchorY;
+                float dist = (float) Math.hypot(e.getX() - tx, e.getY() - ty) / density;
+                float speed = dist / Math.max(1, now - cLastT); // dp per ms
+                tx = e.getX(); ty = e.getY(); cLastT = now;
+                int mult = speed > 1.6f ? 3 : speed > 0.7f ? 2 : 1;
+                int nx = (int) (Math.abs(dx) / step), ny = (int) (Math.abs(dy) / step);
+                if (nx > 0) {
+                    for (int k = 0; k < Math.min(nx * mult, 6); k++) tv.key(dx > 0 ? "KEY_RIGHT" : "KEY_LEFT");
+                    cAnchorX += Math.signum(dx) * nx * step;
+                    tTravel += nx;
+                }
+                if (ny > 0) {
+                    for (int k = 0; k < Math.min(ny * mult, 6); k++) tv.key(dy > 0 ? "KEY_DOWN" : "KEY_UP");
+                    cAnchorY += Math.signum(dy) * ny * step;
+                    tTravel += ny;
+                }
+                break;
+            }
+            case MotionEvent.ACTION_UP: {
+                boolean tap = tTravel == 0 && System.currentTimeMillis() - tDown < 350;
+                if (tap && ready()) { Ui.haptic(padPanel); tv.key(tFingers >= 2 ? "KEY_RETURNS" : "KEY_OK"); }
                 break;
             }
         }

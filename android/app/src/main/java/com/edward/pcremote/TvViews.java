@@ -81,6 +81,16 @@ final class TvViews {
                 path.moveTo(l + 12 * u, t + 8 * u); path.lineTo(l + 15 * u, t + 11 * u); path.lineTo(l + 12 * u, t + 14 * u);
                 c.drawPath(path, p);
                 break;
+            case "keyboard":
+                c.drawRoundRect(new RectF(l + 2 * u, t + 6 * u, l + 22 * u, t + 18 * u), 2.5f * u, 2.5f * u, p);
+                p.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 5; i++) {
+                    c.drawCircle(l + (6 + 3 * i) * u, t + 9.8f * u, 0.9f * u, p);
+                    if (i < 4) c.drawCircle(l + (7.5f + 3 * i) * u, t + 12.6f * u, 0.9f * u, p);
+                }
+                p.setStyle(Paint.Style.STROKE);
+                c.drawLine(l + 8 * u, t + 15.4f * u, l + 16 * u, t + 15.4f * u, p);
+                break;
             case "apps":
                 for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++)
                     c.drawRoundRect(new RectF(l + (4 + 9 * i) * u, t + (4 + 9 * j) * u, l + (11 + 9 * i) * u, t + (11 + 9 * j) * u), 2 * u, 2 * u, p);

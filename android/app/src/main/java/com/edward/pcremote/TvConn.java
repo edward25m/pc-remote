@@ -51,7 +51,7 @@ final class TvConn {
 
     interface Listener {
         void onTvState();
-        /** kind: "pin", "badpin", "paired", "apps", "sources", "volume" */
+        /** kind: "pin", "badpin", "paired", "apps", "sources", "volume", "textbox" (a text box opened on the TV) */
         void onTvData(String kind, Object data);
     }
 
@@ -243,6 +243,14 @@ final class TvConn {
                 b + "/platform_service/data/tokenissuance",
                 b + "/platform_service/data/getdeviceinfo",
                 b + "/ui_service/data/vidaa_app_connect");
+        // the TV announces these when a text box / browser address bar wants typing
+        q.subscribe(
+                "/remoteapp/mobile/broadcast/platform_service/actions/txtinputdata",
+                "/remoteapp/mobile/broadcast/platform_service/actions/bwsinputdata",
+                "/remoteapp/mobile/broadcast/platform_service/data/txtinputdata",
+                "/remoteapp/mobile/broadcast/platform_service/data/bwsinputdata",
+                b + "/platform_service/data/txtinputdata",
+                b + "/platform_service/data/bwsinputdata");
         setState(CONNECTED, "Connected");
         if (pairing == null) {
             startPairing();
@@ -343,6 +351,13 @@ final class TvConn {
         } else if (topic.endsWith("/applist")) {
             apps = listOf(json, "applist", "apps", "list");
             emit("apps", json);
+        } else if (topic.endsWith("inputdata")) {
+            // a text box opened (or changed) on the TV: offer the phone keyboard
+            if (System.currentTimeMillis() - lastTextSent < 1500) return; // our own typing echoing back
+            String cur = o != null ? o.optString("text", o.optString("content", "")) : "";
+            boolean closing = o != null && (o.optString("action").toLowerCase(Locale.US).contains("close")
+                    || o.optString("action").toLowerCase(Locale.US).contains("hide") || o.optInt("show", 1) == 0);
+            emit("textbox", closing ? null : cur);
         } else if (topic.endsWith("/getdeviceinfo")) {
             if (o == null) return;
             String mac = findMac(o);
@@ -406,6 +421,32 @@ final class TvConn {
     // ------------------------------------------------------------------ commands
 
     void key(String k) { pub("remote_service", "actions", "sendkey", k); }
+
+    private volatile long lastTextSent;
+
+    /** Types text into whatever text box is open on the TV (search bars, the browser…). */
+    void text(String s) {
+        lastTextSent = System.currentTimeMillis();
+        JSONObject p = new JSONObject();
+        try { p.put("text", s); p.put("action", "insert"); } catch (Exception ignored) {}
+        pub("platform_service", "actions", "txtinputdata", p.toString());
+        pub("platform_service", "actions", "bwsinputdata", p.toString());
+    }
+
+    /** Opens a website on the TV (the same way the home-screen web shortcuts do). */
+    void openWeb(String name, String url) {
+        JSONObject p = new JSONObject();
+        try {
+            p.put("appId", "");
+            p.put("name", name);
+            p.put("url", url);
+            p.put("urlType", 37);
+            p.put("storeType", 0);
+            p.put("appName", name);
+            p.put("appUrl", url);
+        } catch (Exception ignored) {}
+        pub("ui_service", "actions", "launchapp", p.toString());
+    }
     void requestApps() { pub("ui_service", "actions", "applist", ""); }
     void requestSources() { pub("ui_service", "actions", "sourcelist", ""); }
     void launch(JSONObject app) { pub("ui_service", "actions", "launchapp", app.toString()); }

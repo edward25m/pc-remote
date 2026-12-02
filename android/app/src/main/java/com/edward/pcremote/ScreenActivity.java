@@ -26,7 +26,7 @@ public class ScreenActivity extends BaseActivity {
 
     private ScreenView view;
     private KeyboardBar kb;
-    private android.widget.HorizontalScrollView quick;
+    private LinearLayout quick;
     private TextView fps, qBtn;
     private int q;
     private int frames;
@@ -64,7 +64,7 @@ public class ScreenActivity extends BaseActivity {
         root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
         quick = QuickKeys.row(this);
         quick.setBackgroundColor(0xFF0B1220);
-        quick.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 6), Ui.dp(this, 6));
+        quick.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
         root.addView(quick, Ui.lp(-1, -2));
         root.addView(kb.keysView, Ui.lp(-1, -2));
         setContentView(root);
@@ -97,7 +97,7 @@ public class ScreenActivity extends BaseActivity {
 
     @Override protected void onResume() {
         super.onResume();
-        QuickKeys.fill(this, (LinearLayout) quick.getChildAt(0));
+        QuickKeys.refresh(this, quick);
         conn.frameSink = jpeg -> {
             Bitmap bm = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
             conn.send(Conn.msg("fr")); // ask for the next picture straight away

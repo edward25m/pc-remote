@@ -122,8 +122,17 @@ public final class Ui {
         return t;
     }
 
+    private static android.os.Vibrator vib;
+
+    /** A short buzz on tap (Settings → Vibrate on tap). Works even when the phone's own touch vibration is off. */
     public static void haptic(View v) {
-        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        if (v == null || !Prefs.vibrate(v.getContext())) return;
+        try {
+            if (vib == null) vib = (android.os.Vibrator) v.getContext().getApplicationContext().getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib == null || !vib.hasVibrator()) { v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING); return; }
+            if (android.os.Build.VERSION.SDK_INT >= 29) vib.vibrate(android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_TICK));
+            else vib.vibrate(android.os.VibrationEffect.createOneShot(12, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch (Exception ignored) {}
     }
 
     public static LinearLayout vbox(Context c) {
