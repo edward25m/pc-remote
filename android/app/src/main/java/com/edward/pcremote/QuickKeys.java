@@ -191,9 +191,12 @@ public final class QuickKeys {
         return strip;
     }
 
-    public static void refresh(Activity a, LinearLayout strip) {
+    public static void refresh(Activity a, LinearLayout strip) { refresh(a, strip, true); }
+
+    /** canOpen = false keeps it to one scrolling line with no ▲ (e.g. while the number pad is open below it). */
+    public static void refresh(Activity a, LinearLayout strip, boolean canOpen) {
         strip.removeAllViews();
-        boolean open = Prefs.sp(a).getBoolean("quick_open", false);
+        boolean open = canOpen && Prefs.sp(a).getBoolean("quick_open", false);
         List<View> chips = new ArrayList<>();
         for (String id : selected(a)) {
             Item it = find(a, id);
@@ -220,7 +223,7 @@ public final class QuickKeys {
         toggle.setOnClickListener(v -> {
             Ui.haptic(v);
             Prefs.put(a, "quick_open", !Prefs.sp(a).getBoolean("quick_open", false));
-            refresh(a, strip);
+            refresh(a, strip, canOpen);
         });
 
         if (open) {
@@ -240,9 +243,11 @@ public final class QuickKeys {
             }
             hs.addView(r);
             line.addView(hs, new LinearLayout.LayoutParams(0, -2, 1));
-            LinearLayout.LayoutParams tl = Ui.lp(-2, -2);
-            tl.setMarginStart(Ui.dp(a, 4));
-            line.addView(toggle, tl);
+            if (canOpen) {
+                LinearLayout.LayoutParams tl = Ui.lp(-2, -2);
+                tl.setMarginStart(Ui.dp(a, 4));
+                line.addView(toggle, tl);
+            }
             strip.addView(line, Ui.lp(-1, -2));
         }
         Ui.paintMods(strip);

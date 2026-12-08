@@ -39,7 +39,7 @@ public class PotPlayerActivity extends BaseActivity {
                 + "PotPlayer → Preferences (F5) → Hotkeys.", 14, Ui.MUTED));
 
         box.addView(Ui.section(this, "Subtitle search button"));
-        box.addView(row("Search subtitles", "Next to the media keys · shortcut: " + Prefs.potSearch(this),
+        box.addView(row("Search subtitles", "Top right of the Mouse page (CC) · shortcut: " + Prefs.potSearch(this),
                 () -> editKeys("Subtitle search shortcut", Prefs.potSearch(this), k -> { Prefs.put(this, "pot_search", k); render(); })), lp());
 
         box.addView(Ui.section(this, "Subtitle row"));
@@ -49,7 +49,7 @@ public class PotPlayerActivity extends BaseActivity {
         TextView t = Ui.text(this, "Show the subtitle row", 16, Ui.TEXT);
         t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         texts.addView(t);
-        texts.addView(Ui.text(this, "A row of the buttons below, under the media keys", 13, Ui.MUTED));
+        texts.addView(Ui.text(this, "The buttons below, in the row under the media keys", 13, Ui.MUTED));
         tr.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
         Switch sw = new Switch(this);
         sw.setChecked(Prefs.potRow(this));

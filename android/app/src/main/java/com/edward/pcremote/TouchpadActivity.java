@@ -17,19 +17,20 @@ import java.util.List;
 /**
  * Full-screen touchpad.
  *  Top bar: back · "Mouse" · the laptop's Bluetooth speaker (tap to connect / disconnect).
- *  Media keys (+ PotPlayer's subtitle search while PotPlayer is open), then the PotPlayer subtitle row.
+ *  Two short rows: media keys and (while PotPlayer is open) the subtitle buttons, with the arrow keys
+ *  on the right and PotPlayer's subtitle search (CC) above the → key.
  *  Touchpad: tap = click · 2-finger tap = right-click · 3-finger tap = middle-click · 2 fingers = scroll ·
  *  hold = pick up (drag), tap again = drop.
- *  Shortcut strip, then the number pad (with F1–F12) or the arrow keys, and the bottom buttons
- *  [number pad] [arrow keys] [keyboard].
+ *  Shortcut strip, the number pad (with F1–F12) when open, and the bottom buttons [number pad] [keyboard].
  * While the keyboard is open, everything except the touchpad steps aside so the pad stays big.
  */
 public class TouchpadActivity extends BaseActivity {
-    private static final String NUM = "num", ARROWS = "arrows";
+    /** Height of the two short rows at the top (media / subtitles + arrows) and the gap between them, in dp. */
+    private static final int ROW = 38, GAP = 6, ARROW_W = 46;
 
     private KeyboardBar kb;
-    private LinearLayout quick, media, subs, numpad, arrows, bottom;
-    private IconKey numBtn, arrowBtn, ccBtn;
+    private LinearLayout top, quick, media, subs, numpad, bottom;
+    private IconKey numBtn, ccBtn;
     private FrameLayout pad;
     private View bar;
 
@@ -54,7 +55,10 @@ public class TouchpadActivity extends BaseActivity {
         btl.setMarginEnd(Ui.dp(this, 4));
         topBar.addView(bt.view, btl);
 
-        // media keys (+ subtitle search while PotPlayer is open)
+        // Top block (two short rows), arrow keys on the right:
+        //   [ media keys            ] [ ↑ ] [ CC ]
+        //   [ subtitle buttons ] [ ← ] [ ↓ ] [ → ]
+        LinearLayout row1 = Ui.hbox(this), row2 = Ui.hbox(this);
         media = Ui.hbox(this);
         mediaKey("prev", false, () -> conn.keysPlain(Keys.PREV)).setContentDescription("Previous");
         mediaKey("playpause", false, () -> conn.keysPlain(Keys.PLAY)).setContentDescription("Play / pause");
@@ -62,21 +66,30 @@ public class TouchpadActivity extends BaseActivity {
         mediaKey("voldown", true, () -> conn.keysPlain(Keys.VOLDOWN)).setContentDescription("Volume down");
         mediaKey("mute", false, () -> conn.keysPlain(Keys.MUTE)).setContentDescription("Mute");
         mediaKey("volup", true, () -> conn.keysPlain(Keys.VOLUP)).setContentDescription("Volume up");
-        ccBtn = mediaKey("cc", false, this::subtitleSearch); // only while PotPlayer is open
+        spaceRow(media);
+        row1.addView(media, new LinearLayout.LayoutParams(0, -1, 1));
+        row1.addView(arrowKey("up", Keys.UP), arrowLp());
+        ccBtn = smallKey("cc", this::subtitleSearch); // only while PotPlayer is open (its space stays, so the arrows line up)
         ccBtn.colors(Ui.CARD, Ui.ACCENT_LIGHT);
         ccBtn.setContentDescription("Search subtitles (PotPlayer)");
-        ccBtn.setVisibility(View.GONE);
-        spaceRow(media);
-        LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, Ui.dp(this, 48));
-        ml.bottomMargin = Ui.dp(this, 8);
-        c.addView(media, ml);
+        ccBtn.setVisibility(View.INVISIBLE);
+        row1.addView(ccBtn, arrowLp());
 
-        // PotPlayer subtitle row (Settings → PotPlayer buttons)
-        subs = Ui.hbox(this);
-        subs.setVisibility(View.GONE);
-        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, Ui.dp(this, 44));
-        sl.bottomMargin = Ui.dp(this, 8);
-        c.addView(subs, sl);
+        subs = Ui.hbox(this); // PotPlayer subtitle row (Settings → PotPlayer buttons)
+        subs.setVisibility(View.INVISIBLE);
+        row2.addView(subs, new LinearLayout.LayoutParams(0, -1, 1));
+        row2.addView(arrowKey("left", Keys.LEFT), arrowLp());
+        row2.addView(arrowKey("down", Keys.DOWN), arrowLp());
+        row2.addView(arrowKey("right", Keys.RIGHT), arrowLp());
+
+        top = Ui.vbox(this);
+        top.addView(row1, new LinearLayout.LayoutParams(-1, Ui.dp(this, ROW)));
+        LinearLayout.LayoutParams r2 = new LinearLayout.LayoutParams(-1, Ui.dp(this, ROW));
+        r2.topMargin = Ui.dp(this, GAP);
+        top.addView(row2, r2);
+        LinearLayout.LayoutParams tl = Ui.lp(-1, -2);
+        tl.bottomMargin = Ui.dp(this, 8);
+        c.addView(top, tl);
 
         // the touchpad
         pad = new FrameLayout(this);
@@ -90,29 +103,24 @@ public class TouchpadActivity extends BaseActivity {
         quick = QuickKeys.row(this);
         c.addView(quick, Ui.lp(-1, -2));
 
-        // number pad (with F1–F12) and arrow keys, folded away until their button is tapped
+        // number pad (with F1–F12), folded away until its button is tapped
         numpad = buildNumpad();
         c.addView(numpad, Ui.lp(-1, -2));
-        arrows = buildArrows();
-        c.addView(arrows, Ui.lp(-1, -2));
 
-        // bottom buttons: number pad · arrow keys · keyboard
+        // bottom buttons: number pad · keyboard
         bottom = Ui.hbox(this);
         bottom.setPadding(0, Ui.dp(this, 10), 0, 0);
-        numBtn = bottomKey("numpad", v -> setPanel(NUM.equals(panel()) ? "" : NUM));
+        numBtn = bottomKey("keypad", v -> setNumpad(!numpadOpen()));
         numBtn.setContentDescription("Number pad");
-        arrowBtn = bottomKey("arrows", v -> setPanel(ARROWS.equals(panel()) ? "" : ARROWS));
-        arrowBtn.setContentDescription("Arrow keys");
-        IconKey kbBtn = bottomKey("keyboard", v -> kb.toggle());
+        IconKey kbBtn = bottomKey("kbd", v -> kb.toggle());
         kbBtn.colors(Ui.ACCENT, Ui.WHITE);
-        kbBtn.iconDp = 34;
         kbBtn.setContentDescription("Keyboard");
         c.addView(bottom, Ui.lp(-1, -2));
 
         root.addView(kb.keysView, Ui.lp(-1, -2)); // special keys sit just above the phone keyboard
         kb.setOnShown(this::typing);
 
-        applyPanel();
+        applyNumpad();
         buildSubs();
         if (getIntent().getBooleanExtra("keyboard", false)) kb.show();
     }
@@ -120,13 +128,38 @@ public class TouchpadActivity extends BaseActivity {
     // ---------------- media + PotPlayer ----------------
 
     private IconKey mediaKey(String icon, boolean repeat, Runnable r) {
-        IconKey k = new IconKey(this, icon, null);
-        k.colors(Ui.CARD, Ui.TEXT);
-        k.iconDp = 24;
+        IconKey k = smallKey(icon, r);
         k.repeat = repeat;
-        k.onTap = () -> { QuickKeys.releaseNow(); r.run(); };
         media.addView(k, new LinearLayout.LayoutParams(0, -1, 1));
         return k;
+    }
+
+    /** A short button for the top rows. */
+    private IconKey smallKey(String icon, Runnable r) {
+        IconKey k = new IconKey(this, icon, null);
+        k.colors(Ui.CARD, Ui.TEXT);
+        k.iconDp = 20;
+        k.radiusDp = 11;
+        k.strokeDp = 2f;
+        k.onTap = () -> { QuickKeys.releaseNow(); r.run(); };
+        return k;
+    }
+
+    /** ↑ ← ↓ →: they repeat while held. */
+    private IconKey arrowKey(String icon, int vk) {
+        IconKey k = smallKey(icon, () -> conn.keys(vk));
+        k.colors(Ui.CARD2, Ui.TEXT);
+        k.iconDp = 22;
+        k.strokeDp = 2.4f;
+        k.repeat = true;
+        k.setContentDescription(icon + " arrow");
+        return k;
+    }
+
+    private LinearLayout.LayoutParams arrowLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, ARROW_W), -1);
+        lp.setMarginStart(Ui.dp(this, GAP));
+        return lp;
     }
 
     /** Gaps between the visible buttons of a row (hidden ones take no room, the rest share the width). */
@@ -136,7 +169,7 @@ public class TouchpadActivity extends BaseActivity {
         for (int i = 0; i < row.getChildCount(); i++) {
             View v = row.getChildAt(i);
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
-            lp.setMarginEnd(v == last ? 0 : Ui.dp(this, 6));
+            lp.setMarginEnd(v == last ? 0 : Ui.dp(this, 5));
             v.setLayoutParams(lp);
         }
     }
@@ -161,8 +194,8 @@ public class TouchpadActivity extends BaseActivity {
             String label = o.optString("label"), keys = o.optString("keys");
             IconKey k = new IconKey(this, null, label.isEmpty() ? keys : label);
             k.colors(Ui.CARD2, Ui.ACCENT_LIGHT);
-            k.textSp = 14;
-            k.radiusDp = 12;
+            k.textSp = 13;
+            k.radiusDp = 11;
             k.onTap = () -> potKeys(keys, "\"" + label + "\"");
             subs.addView(k, new LinearLayout.LayoutParams(0, -1, 1));
         }
@@ -172,9 +205,9 @@ public class TouchpadActivity extends BaseActivity {
 
     private void updatePot() {
         boolean open = potOpen && conn.isConnected();
-        ccBtn.setVisibility(open ? View.VISIBLE : View.GONE);
-        spaceRow(media);
-        subs.setVisibility(open && !typing && Prefs.potRow(this) && subs.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        // INVISIBLE (not GONE) so the arrow keys keep their places
+        ccBtn.setVisibility(open ? View.VISIBLE : View.INVISIBLE);
+        subs.setVisibility(open && Prefs.potRow(this) && subs.getChildCount() > 0 ? View.VISIBLE : View.INVISIBLE);
     }
 
     // ---------------- typing / holding ----------------
@@ -184,11 +217,10 @@ public class TouchpadActivity extends BaseActivity {
         typing = on;
         int vis = on ? View.GONE : View.VISIBLE;
         if (bar != null) bar.setVisibility(vis);
-        media.setVisibility(vis);
+        top.setVisibility(vis);
         quick.setVisibility(vis);
         bottom.setVisibility(vis);
-        applyPanel();
-        updatePot();
+        applyNumpad();
     }
 
     /** The touchpad turns blue while something is picked up (tap to drop). */
@@ -198,30 +230,29 @@ public class TouchpadActivity extends BaseActivity {
 
     // ---------------- number pad / arrow keys ----------------
 
-    private String panel() {
+    private boolean numpadOpen() {
         String p = Prefs.sp(this).getString("pad_panel", null);
-        if (p == null) p = Prefs.sp(this).getBoolean("numpad_open", false) ? NUM : ""; // from older versions
-        return p;
+        if (p == null) return Prefs.sp(this).getBoolean("numpad_open", false); // from older versions
+        return p.equals("num");
     }
 
-    private void setPanel(String p) {
-        Prefs.put(this, "pad_panel", p);
-        applyPanel();
+    private void setNumpad(boolean on) {
+        Prefs.put(this, "pad_panel", on ? "num" : "");
+        applyNumpad();
     }
 
-    private void applyPanel() {
-        String p = panel();
-        numpad.setVisibility(!typing && NUM.equals(p) ? View.VISIBLE : View.GONE);
-        arrows.setVisibility(!typing && ARROWS.equals(p) ? View.VISIBLE : View.GONE);
-        numBtn.colors(NUM.equals(p) ? Ui.ACCENT : Ui.CARD2, NUM.equals(p) ? Ui.WHITE : Ui.TEXT);
-        arrowBtn.colors(ARROWS.equals(p) ? Ui.ACCENT : Ui.CARD2, ARROWS.equals(p) ? Ui.WHITE : Ui.TEXT);
+    private void applyNumpad() {
+        boolean on = numpadOpen();
+        numpad.setVisibility(!typing && on ? View.VISIBLE : View.GONE);
+        numBtn.colors(on ? Ui.ACCENT : Ui.CARD2, on ? Ui.WHITE : Ui.TEXT);
+        QuickKeys.refresh(this, quick, !on); // with the number pad open the shortcut strip stays one line
     }
 
     private IconKey bottomKey(String icon, View.OnClickListener l) {
         IconKey k = new IconKey(this, icon, null);
         k.iconDp = 32;
-        k.strokeDp = 2.4f;
-        k.radiusDp = 16;
+        k.strokeDp = 2.2f;
+        k.radiusDp = 14;
         k.onTap = () -> l.onClick(k);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 56), 1);
         if (bottom.getChildCount() > 0) lp.setMarginStart(Ui.dp(this, 10));
@@ -284,46 +315,11 @@ public class TouchpadActivity extends BaseActivity {
         }
     }
 
-    /** ↑ ← ↓ → with Enter in the middle; arrows repeat while held. */
-    private LinearLayout buildArrows() {
-        LinearLayout box = Ui.vbox(this);
-        box.setPadding(0, Ui.dp(this, 8), 0, 0);
-        String[][] grid = {{null, "up", null}, {"left", "enter", "right"}, {null, "down", null}};
-        for (String[] r : grid) {
-            LinearLayout line = Ui.hbox(this);
-            for (int i = 0; i < 3; i++) {
-                String k = r[i];
-                View v;
-                if (k == null) v = new View(this);
-                else {
-                    IconKey key = new IconKey(this, k, null);
-                    boolean enter = k.equals("enter");
-                    key.colors(Ui.CARD2, enter ? Ui.ACCENT_LIGHT : Ui.TEXT);
-                    key.radiusDp = 12;
-                    key.iconDp = enter ? 26 : 30;
-                    key.strokeDp = 2.6f;
-                    key.repeat = !enter;
-                    int vk = k.equals("up") ? Keys.UP : k.equals("down") ? Keys.DOWN : k.equals("left") ? Keys.LEFT : k.equals("right") ? Keys.RIGHT : Keys.ENTER;
-                    key.onTap = () -> { QuickKeys.releaseNow(); conn.keys(vk); };
-                    key.setContentDescription(enter ? "Enter" : k);
-                    v = key;
-                }
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1);
-                if (i < 2) lp.setMarginEnd(Ui.dp(this, 6));
-                line.addView(v, lp);
-            }
-            LinearLayout.LayoutParams ll = Ui.lp(-1, -2);
-            ll.bottomMargin = Ui.dp(this, 6);
-            box.addView(line, ll);
-        }
-        return box;
-    }
-
     // ---------------- lifecycle ----------------
 
     @Override protected void onResume() {
         super.onResume();
-        QuickKeys.refresh(this, quick); // pick up changes from the editor
+        QuickKeys.refresh(this, quick, !numpadOpen()); // pick up changes from the editor
         bt.refresh();
         buildSubs();                     // pick up changes from Settings → PotPlayer buttons
         if (conn.isConnected()) conn.send(Conn.msg("pot_q"));

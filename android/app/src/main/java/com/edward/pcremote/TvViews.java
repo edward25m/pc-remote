@@ -151,6 +151,21 @@ final class TvViews {
                     c.drawCircle(l + (6 + 6 * i) * u, t + (3.5f + 5.5f * j) * u, 1.75f * u, p);
                 c.drawCircle(cx, t + 20 * u, 1.75f * u, p);
                 break;
+            case "keypad": // number pad: 3 x 3 keys and a wide 0
+                p.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++)
+                    c.drawRoundRect(new RectF(l + (2.5f + 7 * i) * u, t + (1.5f + 5.6f * j) * u, l + (7.5f + 7 * i) * u, t + (5.6f + 5.6f * j) * u), 1.2f * u, 1.2f * u, p);
+                c.drawRoundRect(new RectF(l + 2.5f * u, t + 18.3f * u, l + 21.5f * u, t + 22.4f * u), 1.2f * u, 1.2f * u, p);
+                break;
+            case "kbd": // keyboard: outline, two rows of keys and a space bar
+                c.drawRoundRect(new RectF(l + u, t + 5 * u, l + 23 * u, t + 19 * u), 2.6f * u, 2.6f * u, p);
+                p.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 6; i++)
+                    c.drawRoundRect(new RectF(l + (3.9f + 2.75f * i) * u, t + 7.7f * u, l + (5.9f + 2.75f * i) * u, t + 9.7f * u), 0.5f * u, 0.5f * u, p);
+                for (int i = 0; i < 5; i++)
+                    c.drawRoundRect(new RectF(l + (5.3f + 2.75f * i) * u, t + 11 * u, l + (7.3f + 2.75f * i) * u, t + 13 * u), 0.5f * u, 0.5f * u, p);
+                c.drawRoundRect(new RectF(l + 7 * u, t + 14.6f * u, l + 17 * u, t + 16.4f * u), 0.6f * u, 0.6f * u, p);
+                break;
             case "arrows": // four arrow heads, like the arrow keys
                 p.setStyle(Paint.Style.FILL);
                 path.moveTo(cx, t + 2.5f * u); path.lineTo(cx + 4 * u, t + 7.5f * u); path.lineTo(cx - 4 * u, t + 7.5f * u); path.close();
