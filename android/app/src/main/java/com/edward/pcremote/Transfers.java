@@ -97,7 +97,10 @@ public final class Transfers {
         // speed sampling
         long sampleT = System.currentTimeMillis(), sampleB;
         // downloads
-        String pcPath, label;
+        String pcPath, label, tok;
+        /** Uses the Turbo link (survives the main connection dropping while the PC is on the phone's hotspot). */
+        volatile boolean turbo;
+        final AtomicBoolean turboHeld = new AtomicBoolean();
         OutputStream os;
         FileChannel ch;
         RandomAccessFile raf;
@@ -213,10 +216,61 @@ public final class Transfers {
 
     // ------------------------------------------------------------ PC -> phone
 
-    public static void download(String pcPath, String name) {
+    public static void download(String pcPath, String name) { download(pcPath, name, -1); }
+
+    /** size = the file's size from the PC's file list (decides Turbo), or -1 if unknown. */
+    public static void download(String pcPath, String name, long size) {
         Conn conn = Conn.get();
-        start(pcPath, name, conn.isWifi());
         toast("Downloading " + name + "…");
+        if (size > 0 && Turbo.wanted(app, size)) {
+            Job d = new Job(NEXT_ID.incrementAndGet(), false, name);
+            d.pcPath = pcPath;
+            d.size = size;
+            d.turbo = true;
+            add(d);
+            new Thread(() -> turboDownload(d), "turbo-get").start();
+            return;
+        }
+        start(pcPath, name, conn.isWifi());
+    }
+
+    /** Big file: bring up the Turbo link, then fetch the file over it. Falls back to normal Wi-Fi if Turbo can't start. */
+    private static void turboDownload(Job d) {
+        if (!Turbo.ensure(app)) {
+            if (d.cancelled) return;
+            d.turbo = false;
+            remove(d);
+            if (waitConnected(40)) start(d.pcPath, d.name, Conn.get().isWifi());
+            else toast("Download failed: not connected to the PC");
+            return;
+        }
+        d.turboHeld.set(true);
+        try {
+            if (d.cancelled) { releaseTurbo(d); return; }
+            JSONObject r = Turbo.call(Conn.msg("get", "id", d.id, "path", d.pcPath));
+            if (!"file_start".equals(r.optString("t"))) throw new Exception(r.optString("err", "the PC couldn't open the file"));
+            d.size = r.optLong("size");
+            d.tok = r.optString("tok");
+            fastDownload(d, r, Turbo::open);
+        } catch (Exception e) {
+            if (d.cancelled) return;
+            remove(d);
+            cleanup(d);
+            releaseTurbo(d);
+            toast("Download failed: " + e.getMessage());
+        }
+    }
+
+    /** Waits (on a background thread) until the main connection is back, e.g. after the PC returned from Turbo. */
+    private static boolean waitConnected(int seconds) {
+        for (int i = 0; i < seconds * 2 && !Conn.get().isConnected(); i++) {
+            try { Thread.sleep(500); } catch (InterruptedException e) { return false; }
+        }
+        return Conn.get().isConnected();
+    }
+
+    private static void releaseTurbo(Job j) {
+        if (j.turboHeld.compareAndSet(true, false)) Turbo.release();
     }
 
     private static void start(String pcPath, String name, boolean fast) {
@@ -236,7 +290,9 @@ public final class Transfers {
                 if (d == null || d.upload) return;
                 d.size = m.optLong("size");
                 if (m.has("tok")) {
-                    new Thread(() -> fastDownload(d, m), "fast-get").start();
+                    Conn conn = Conn.get();
+                    int dport = m.optInt("dport");
+                    new Thread(() -> fastDownload(d, m, n -> openParallel(conn, n, dport)), "fast-get").start();
                     return;
                 }
                 try { openStream(d); }
@@ -305,33 +361,59 @@ public final class Transfers {
         toast("Saved to " + d.label);
     }
 
+    /** Gives connected sockets for a fast transfer: extra connections to the PC, or ones the PC makes over Turbo. */
+    private interface Opener { List<Socket> open(int n); }
+
+    private static List<Socket> openParallel(Conn conn, int n, int dport) {
+        List<Socket> l = new ArrayList<>();
+        List<Thread> ts = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            Thread t = new Thread(() -> {
+                try { Socket s = conn.openExtra(dport); synchronized (l) { l.add(s); } }
+                catch (Exception e) { android.util.Log.w("PCRemote", "fast connection: " + e); }
+            }, "fast-open");
+            t.start();
+            ts.add(t);
+        }
+        for (Thread t : ts) { try { t.join(8000); } catch (InterruptedException ignored) {} }
+        synchronized (l) { return new ArrayList<>(l); }
+    }
+
+    /** Sends each socket the transfer's token; returns the ones that took it. */
+    private static List<Socket> greet(List<Socket> socks, String tok) {
+        List<Socket> ok = new ArrayList<>();
+        for (Socket s : socks) {
+            try { hello(s, tok); ok.add(s); }
+            catch (Exception e) { try { s.close(); } catch (Exception ignored) {} }
+        }
+        return ok;
+    }
+
     /** The fast way: several connections each fetch 1 MB blocks and write them straight to their place in the file. */
-    private static void fastDownload(Job d, JSONObject m) {
-        Conn conn = Conn.get();
+    private static void fastDownload(Job d, JSONObject m, Opener opener) {
         int block = m.optInt("block", 1024 * 1024);
-        int dport = m.optInt("dport");
         String tok = m.optString("tok");
+        d.tok = tok;
         int parts = (int) Math.max(1, Math.min(m.optInt("parts", 4), (d.size + block - 1) / block));
         try { openChannel(d); }
         catch (Exception e) {
             remove(d);
-            conn.send(Conn.msg("cancel", "id", d.id));
+            abort(d);
             toast("Couldn't save " + d.name + ": " + e.getMessage());
             return;
         }
-        if (d.size == 0) { conn.send(Conn.msg("file_done", "id", d.id)); finishDownload(d); return; }
+        if (d.size == 0) { fastDownloadEnded(d, true, null); return; }
 
-        AtomicInteger left = new AtomicInteger(parts), reached = new AtomicInteger();
+        List<Socket> socks = d.cancelled ? new ArrayList<>() : greet(opener.open(parts), tok);
+        d.socks.addAll(socks);
+        if (d.cancelled) return;
+        if (socks.isEmpty()) { fastDownloadEnded(d, false, "couldn't connect"); return; }
+
+        AtomicInteger left = new AtomicInteger(socks.size());
         AtomicReference<String> err = new AtomicReference<>();
-        for (int i = 0; i < parts; i++) {
+        for (Socket s : socks) {
             new Thread(() -> {
-                Socket s = null;
                 try {
-                    s = conn.openExtra(dport);
-                    d.socks.add(s);
-                    if (d.cancelled) return;
-                    reached.incrementAndGet();
-                    hello(s, tok);
                     DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 256 * 1024));
                     byte[] buf = new byte[block];
                     while (!d.cancelled) {
@@ -348,25 +430,39 @@ public final class Transfers {
                 } catch (Exception e) {
                     if (!d.cancelled) err.compareAndSet(null, e.getMessage() == null ? e.toString() : e.getMessage());
                 } finally {
-                    if (s != null) { try { s.close(); } catch (Exception ignored) {} }
-                    if (left.decrementAndGet() == 0) fastDownloadEnded(d, reached.get() > 0, err.get());
+                    try { s.close(); } catch (Exception ignored) {}
+                    if (left.decrementAndGet() == 0) fastDownloadEnded(d, true, err.get());
                 }
             }, "fast-part").start();
         }
+    }
+
+    /** Tells the PC to stop a download (over Turbo or the main connection). */
+    private static void abort(Job d) {
+        if (d.turbo) {
+            String tok = d.tok;
+            new Thread(() -> {
+                try { if (tok != null && Turbo.active) Turbo.call(Conn.msg("cancel", "tok", tok)); } catch (Exception ignored) {}
+                releaseTurbo(d);
+            }, "turbo-cancel").start();
+        } else Conn.get().send(Conn.msg("cancel", "id", d.id));
     }
 
     private static void fastDownloadEnded(Job d, boolean anyReached, String err) {
         Conn conn = Conn.get();
         if (d.cancelled) return;
         if (d.done.get() >= d.size) {
-            conn.send(Conn.msg("file_done", "id", d.id));
+            if (d.turbo) {
+                try { Turbo.call(Conn.msg("fin", "tok", d.tok, "len", -1)); } catch (Exception ignored) {}
+                releaseTurbo(d);
+            } else conn.send(Conn.msg("file_done", "id", d.id));
             finishDownload(d);
             return;
         }
         remove(d);
         cleanup(d);
-        conn.send(Conn.msg("cancel", "id", d.id));
-        if (!anyReached && conn.isConnected()) {
+        abort(d);
+        if (!d.turbo && !anyReached && conn.isConnected()) {
             // the extra connections couldn't get through (a firewall?): use the main connection instead
             android.util.Log.w("PCRemote", "fast download unavailable: " + err);
             start(d.pcPath, d.name, false);
@@ -385,6 +481,7 @@ public final class Transfers {
 
     static void onDisconnected() {
         for (Job j : new ArrayList<>(jobs.values())) {
+            if (j.turbo) continue; // goes over the phone's own hotspot, not this connection
             j.cancelled = true;
             closeSocks(j);
             remove(j);
@@ -402,7 +499,7 @@ public final class Transfers {
         j.cancelled = true;
         remove(j);
         closeSocks(j);
-        Conn.get().send(Conn.msg("cancel", "id", id));
+        abort(j);
         if (!j.upload) cleanup(j);
         CountDownLatch l = waits.get(id * 2);
         if (l != null) l.countDown();
@@ -413,35 +510,63 @@ public final class Transfers {
 
     /** Sends a file to the PC. dir = folder on the PC, or "" for the Desktop. */
     public static void upload(Uri uri, String dir) {
-        // Open the file right away: access granted by other apps (share menu) can end once our screen closes.
-        String name = "file";
-        long size = -1;
-        try (Cursor c = app.getContentResolver().query(uri, null, null, null, null)) {
-            if (c != null && c.moveToFirst()) {
-                int ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME), si = c.getColumnIndex(OpenableColumns.SIZE);
-                if (ni >= 0) name = c.getString(ni);
-                if (si >= 0 && !c.isNull(si)) size = c.getLong(si);
-            }
-        } catch (Exception ignored) {}
-        InputStream in;
-        try { in = app.getContentResolver().openInputStream(uri); }
-        catch (Exception e) { toast("Can't read " + name); return; }
-        final String fname = name;
-        final long fsize = size;
-        uploader.execute(() -> doUpload(in, fname, fsize, dir, true));
+        List<Uri> l = new ArrayList<>();
+        l.add(uri);
+        uploadAll(l, dir);
     }
 
-    private static void doUpload(InputStream source, String name, long size, String dir, boolean tryFast) {
-        Conn conn = Conn.get();
-        if (!conn.isConnected()) { toast("Not connected to a PC."); try { source.close(); } catch (Exception ignored) {} return; }
+    /** Sends several files; Turbo is used when they add up to the Turbo size (Settings), even if each is small. */
+    public static void uploadAll(List<Uri> uris, String dir) {
+        List<Object[]> files = new ArrayList<>();
+        long total = 0;
+        for (Uri uri : uris) {
+            // Open the file right away: access granted by other apps (share menu) can end once our screen closes.
+            String name = "file";
+            long size = -1;
+            try (Cursor c = app.getContentResolver().query(uri, null, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME), si = c.getColumnIndex(OpenableColumns.SIZE);
+                    if (ni >= 0) name = c.getString(ni);
+                    if (si >= 0 && !c.isNull(si)) size = c.getLong(si);
+                }
+            } catch (Exception ignored) {}
+            InputStream in;
+            try { in = app.getContentResolver().openInputStream(uri); }
+            catch (Exception e) { toast("Can't read " + name); continue; }
+            files.add(new Object[]{in, name, size});
+            if (size > 0) total += size;
+        }
+        boolean turbo = Turbo.wanted(app, total);
+        for (Object[] f : files) {
+            InputStream in = (InputStream) f[0];
+            String name = (String) f[1];
+            long size = (Long) f[2];
+            uploader.execute(() -> doUpload(in, name, size, dir, true, turbo && size > 0));
+        }
+    }
 
+    private static void doUpload(InputStream source, String name, long size, String dir, boolean tryFast, boolean turbo) {
+        Conn conn = Conn.get();
         int id = NEXT_ID.incrementAndGet();
         Job j = new Job(id, true, name);
         j.size = size;
+        j.turbo = turbo;
+        add(j);
+        if (turbo) {
+            if (Turbo.ensure(app)) j.turboHeld.set(true);
+            else { j.turbo = false; waitConnected(40); }
+        }
+        if (!j.turbo && !conn.isConnected()) {
+            remove(j);
+            toast("Not connected to a PC.");
+            try { source.close(); } catch (Exception ignored) {}
+            return;
+        }
+        if (j.turbo) { turboUpload(j, source, dir); return; }
+
         CountDownLatch ready = new CountDownLatch(1), done = new CountDownLatch(1);
         waits.put(id * 2, ready);
         waits.put(id * 2 + 1, done);
-        add(j);
         boolean handedOver = false;
         try {
             if (source == null) throw new Exception("can't read the file");
@@ -452,13 +577,15 @@ public final class Transfers {
             JSONObject r = replies.remove(id);
 
             if (r != null && r.has("tok")) {
-                int res = fastUpload(j, source, r);
+                j.tok = r.optString("tok");
+                int dport = r.optInt("dport");
+                int res = fastUpload(j, source, r, n -> openParallel(conn, n, dport));
                 if (res == FAST_UNREACHABLE) {
                     // the extra connections couldn't get through: start again the one-connection way
                     conn.send(Conn.msg("cancel", "id", id));
                     remove(j);
                     handedOver = true;
-                    doUpload(source, name, size, dir, false);
+                    doUpload(source, name, size, dir, false, false);
                     return;
                 }
                 if (j.cancelled) return;
@@ -497,6 +624,34 @@ public final class Transfers {
         }
     }
 
+    /** Big file over the Turbo link (the PC is on the phone's private hotspot). */
+    private static void turboUpload(Job j, InputStream source, String dir) {
+        String pc = Conn.get().pcName();
+        try (InputStream in = source) {
+            if (in == null) throw new Exception("can't read the file");
+            JSONObject r = Turbo.call(Conn.msg("put_start", "id", j.id, "name", j.name, "size", j.size, "dir", dir == null ? "" : dir));
+            if (!"put_ready".equals(r.optString("t"))) throw new Exception(r.optString("err", "the PC couldn't create the file"));
+            j.tok = r.optString("tok");
+            if (j.cancelled) return;
+            if (fastUpload(j, in, r, Turbo::open) == FAST_UNREACHABLE) throw new Exception("couldn't connect over Turbo");
+            if (j.cancelled) return;
+            Turbo.call(Conn.msg("fin", "tok", j.tok, "len", j.done.get()));
+            if (!remove(j)) return;
+            String text = "Saved on " + pc + "  ·  " + avgSpeed(j);
+            main.post(() -> note(j.id, "Sent " + j.name, text, -1, false));
+            toast("Sent " + j.name + " to " + pc);
+        } catch (Exception e) {
+            if (j.cancelled) return;
+            remove(j);
+            String tok = j.tok;
+            try { if (tok != null && Turbo.active) Turbo.call(Conn.msg("cancel", "tok", tok)); } catch (Exception ignored) {}
+            toast("Couldn't send " + j.name + ": " + e.getMessage());
+        } finally {
+            closeSocks(j);
+            releaseTurbo(j);
+        }
+    }
+
     private static final int FAST_OK = 0, FAST_UNREACHABLE = 1;
     private static final byte[] END = new byte[0];
 
@@ -509,32 +664,15 @@ public final class Transfers {
      * The fast way: this thread reads the file in 1 MB blocks while several connections send them at once.
      * Returns FAST_UNREACHABLE (before reading anything) if no extra connection could be opened.
      */
-    private static int fastUpload(Job j, InputStream in, JSONObject r) throws Exception {
-        Conn conn = Conn.get();
+    private static int fastUpload(Job j, InputStream in, JSONObject r, Opener opener) throws Exception {
         int block = r.optInt("block", 1024 * 1024);
-        int dport = r.optInt("dport");
         String tok = r.optString("tok");
         int parts = (int) Math.max(1, Math.min(r.optInt("parts", 4), (j.size + block - 1) / block));
 
-        // 1. open the connections
-        List<Socket> socks = new ArrayList<>();
-        List<Thread> opening = new ArrayList<>();
-        for (int i = 0; i < parts; i++) {
-            Thread t = new Thread(() -> {
-                try {
-                    Socket s = conn.openExtra(dport);
-                    j.socks.add(s);
-                    hello(s, tok);
-                    synchronized (socks) { socks.add(s); }
-                } catch (Exception e) { android.util.Log.w("PCRemote", "fast upload connection: " + e); }
-            }, "fast-open");
-            t.start();
-            opening.add(t);
-        }
-        for (Thread t : opening) t.join(8000);
+        // 1. get the connections
+        List<Socket> ok = greet(opener.open(parts), tok);
+        j.socks.addAll(ok);
         if (j.cancelled) return FAST_OK;
-        List<Socket> ok;
-        synchronized (socks) { ok = new ArrayList<>(socks); }
         if (ok.isEmpty()) return FAST_UNREACHABLE;
 
         // 2. senders take blocks from the queue; this thread fills it
@@ -673,6 +811,7 @@ public final class Transfers {
     public static String progressText(Job j) {
         String s = Ui.size(j.done.get()) + (j.size > 0 ? " of " + Ui.size(j.size) : "");
         if (j.speed > 0) s += "  ·  " + Ui.size((long) j.speed) + "/s";
+        if (j.turbo) s += Turbo.active ? "  ·  Turbo" : "  ·  starting Turbo…";
         return s;
     }
 

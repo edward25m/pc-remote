@@ -243,6 +243,10 @@ namespace PCRemote
                 case "ls": List(m.S("path")); break;
                 case "get": Download(m.S("path"), m.I("id"), m.B("fast")); break;
                 case "file_done": FastData.Done(this, m.I("id")); break;
+                case "turbo_join":
+                    if (Transport != "wifi") break;
+                    Turbo.Join(m);
+                    break;
                 case "cancel": lock (cancelled) cancelled.Add(m.I("id")); FastData.Cancel(this, m.I("id")); CancelUpload(m.I("id")); break;
                 case "put_start": UploadStart(m); break;
                 case "put_end": UploadEnd(m.I("id"), m.L("len", -1)); break;
@@ -481,7 +485,7 @@ namespace PCRemote
             }
         }
 
-        static string Unique(string dir, string name)
+        public static string Unique(string dir, string name)
         {
             string path = Path.Combine(dir, name);
             if (!File.Exists(path) && !Directory.Exists(path)) return path;
@@ -498,14 +502,7 @@ namespace PCRemote
             if (fast && Transport == "wifi")
             {
                 // Fast way: the phone fetches the file over several extra connections (see FastData).
-                try
-                {
-                    long size = new FileInfo(path).Length;
-                    var job = FastData.Add(this, id, path, size, false);
-                    SendSafe(M("file_start", "id", id, "name", Path.GetFileName(path), "size", size,
-                        "tok", job.Token, "dport", FastData.Port, "parts", FastData.Parts, "block", FastData.Block));
-                }
-                catch (Exception ex) { SendSafe(M("file_error", "id", id, "err", ex.Message)); }
+                SendSafe(FastData.StartDownload(this, id, path, false));
                 return;
             }
             new Thread(() =>

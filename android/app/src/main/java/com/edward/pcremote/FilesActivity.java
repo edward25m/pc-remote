@@ -44,6 +44,8 @@ public class FilesActivity extends BaseActivity {
         c.setPadding(0, 0, 0, 0);
         Ui.barButton(this, "⬆ Send here", v -> pick());
         Ui.barButton(this, "⋮", v -> more());
+        // Turbo transfer needs permission to start the phone's private Wi-Fi
+        if (!Prefs.keepInternet(this) && !Turbo.permitted(this)) requestPermissions(new String[]{Turbo.permissionName()}, 7);
 
         pathView = Ui.text(this, "", 13, Ui.MUTED);
         pathView.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
@@ -189,7 +191,7 @@ public class FilesActivity extends BaseActivity {
                             startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
                         }
                     })
-                    .setNegativeButton("Skip", (d, w) -> Transfers.download(it.optString("p"), it.optString("n")))
+                    .setNegativeButton("Skip", (d, w) -> Transfers.download(it.optString("p"), it.optString("n"), it.optLong("s", -1)))
                     .show();
             return;
         }
@@ -197,7 +199,7 @@ public class FilesActivity extends BaseActivity {
             requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 3);
             return;
         }
-        Transfers.download(it.optString("p"), it.optString("n"));
+        Transfers.download(it.optString("p"), it.optString("n"), it.optLong("s", -1));
     }
 
     private void rename(JSONObject it) {
@@ -273,9 +275,11 @@ public class FilesActivity extends BaseActivity {
         super.onActivityResult(rc, res, data);
         if (rc != PICK || res != RESULT_OK || data == null) return;
         String dir = path;
+        List<Uri> uris = new ArrayList<>();
         if (data.getClipData() != null)
-            for (int i = 0; i < data.getClipData().getItemCount(); i++) Transfers.upload(data.getClipData().getItemAt(i).getUri(), dir);
-        else if (data.getData() != null) Transfers.upload(data.getData(), dir);
+            for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
+        else if (data.getData() != null) uris.add(data.getData());
+        if (!uris.isEmpty()) Transfers.uploadAll(uris, dir);
     }
 
     private static boolean isMedia(String name) {

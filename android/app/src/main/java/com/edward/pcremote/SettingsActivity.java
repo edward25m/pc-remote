@@ -83,6 +83,19 @@ public class SettingsActivity extends BaseActivity {
                     catch (Exception e) { startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); }
                 }), lp());
 
+        box.addView(toggle("Keep internet during transfers", Prefs.keepInternet(this)
+                        ? "On: files go over your normal Wi-Fi (slower) and the PC keeps its internet."
+                        : "Off: big files use Turbo transfer. The PC joins the phone's private Wi-Fi (no internet, no mobile data) and goes back when done.",
+                Prefs.keepInternet(this), on -> { Prefs.put(this, "keep_internet", on); render(); }), lp());
+        if (!Prefs.keepInternet(this)) {
+            box.addView(choice("Use Turbo for files over", new String[]{"50 MB", "80 MB", "200 MB", "500 MB"},
+                    new String[]{"50", "80", "200", "500"}, String.valueOf(Prefs.sp(this).getInt("turbo_mb", 80)),
+                    v -> Prefs.put(this, "turbo_mb", Integer.parseInt(v))), lp());
+            if (!Turbo.permitted(this))
+                box.addView(link("Allow Turbo transfer", "Turbo needs the \"Nearby devices\" permission to start the phone's private Wi-Fi. Tap to allow.",
+                        () -> requestPermissions(new String[]{Turbo.permissionName()}, 7)), lp());
+        }
+
         box.addView(Ui.section(this, "Staying connected"));
         box.addView(link("Battery: don't put PC Remote to sleep", "Samsung may close the connection in the background. Find PC Remote and choose \"Unrestricted\" / \"Don't optimise\".",
                 () -> {
@@ -108,6 +121,11 @@ public class SettingsActivity extends BaseActivity {
         box.addView(Ui.section(this, "Other PCs"));
         box.addView(link("Get PC Remote for Windows", "Open this link on the PC to download PCRemote.exe",
                 () -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/edward25m/pc-remote/releases/latest")))), lp());
+    }
+
+    @Override public void onRequestPermissionsResult(int rc, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(rc, perms, res);
+        render();
     }
 
     @Override public void onMessage(String t, JSONObject m) {

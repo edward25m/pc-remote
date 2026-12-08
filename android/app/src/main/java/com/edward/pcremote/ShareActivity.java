@@ -61,8 +61,8 @@ public class ShareActivity extends Activity {
     private void send(List<Uri> uris) {
         for (Uri u : uris) {
             try { grantUriPermission(getPackageName(), u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) {}
-            Transfers.upload(u, "");
         }
+        Transfers.uploadAll(uris, "");
         Ui.toast(this, "Sending " + uris.size() + (uris.size() == 1 ? " file" : " files") + " to " + Conn.get().pcName() + "'s Desktop");
         finish();
     }

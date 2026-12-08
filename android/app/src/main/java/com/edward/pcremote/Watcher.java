@@ -48,7 +48,14 @@ public final class Watcher {
         main.postDelayed(Watcher::update, 2000); // switching between screens isn't "leaving the app"
     }
 
-    public static boolean reconnecting() { return System.currentTimeMillis() < reconnectUntil; }
+    public static boolean reconnecting() { return System.currentTimeMillis() < reconnectUntil || Turbo.active; }
+
+    /** The PC is about to come back (after a Turbo transfer): keep looking for it for a while. */
+    static void expectReconnect() {
+        reconnectUntil = System.currentTimeMillis() + RECONNECT_FOR_MS;
+        update();
+        if (!tickScheduled) { tickScheduled = true; main.post(Watcher::tick); }
+    }
 
     private static boolean active() {
         return app != null && !Conn.get().autoPaused && (visible > 0 || reconnecting());

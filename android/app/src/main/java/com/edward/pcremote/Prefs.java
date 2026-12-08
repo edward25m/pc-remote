@@ -41,6 +41,10 @@ public final class Prefs {
 
     // ---- settings ----
     public static String volMode(Context c) { return sp(c).getString("vol_mode", "app"); } // off | app | always
+    /** Turbo transfer off: files always go over the normal Wi-Fi so the PC keeps its internet. */
+    public static boolean keepInternet(Context c) { return sp(c).getBoolean("keep_internet", false); }
+    /** Files (or batches) at least this big use Turbo transfer. */
+    public static long turboMin(Context c) { return sp(c).getInt("turbo_mb", 80) * 1024L * 1024L; }
     public static boolean clipSync(Context c) { return sp(c).getBoolean("clip_sync", true); }
     public static int mouseSpeed(Context c) { return sp(c).getInt("mouse_speed", 50); }
     public static boolean vibrate(Context c) { return sp(c).getBoolean("vibrate", true); }

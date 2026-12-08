@@ -34,6 +34,10 @@ namespace PCRemote
             public FileStream Up;        // uploads: the file being written
             public readonly object UpLock = new object();
             public readonly List<TcpClient> Conns = new List<TcpClient>();
+            /// Turbo jobs outlive the phone's main connection (the laptop leaves the home Wi-Fi for them).
+            public bool Turbo;
+            public long LastActive = DateTime.UtcNow.Ticks;
+            public void Touch() { LastActive = DateTime.UtcNow.Ticks; }
         }
 
         static readonly Dictionary<string, Job> Jobs = new Dictionary<string, Job>();
@@ -80,10 +84,102 @@ namespace PCRemote
             List<Job> hit = new List<Job>();
             lock (Jobs)
             {
-                foreach (var j in Jobs.Values) if (j.Owner == owner) hit.Add(j);
+                foreach (var j in Jobs.Values) if (j.Owner == owner && !j.Turbo) hit.Add(j);
                 foreach (var j in hit) Jobs.Remove(j.Token);
             }
             foreach (var j in hit) Stop(j);
+        }
+
+        // ---------------- starting transfers (from the main connection or the Turbo link)
+
+        static Dictionary<string, object> R(string t, params object[] kv)
+        {
+            var d = new Dictionary<string, object> { { "t", t } };
+            for (int i = 0; i + 1 < kv.Length; i += 2) d[(string)kv[i]] = kv[i + 1];
+            return d;
+        }
+
+        /// PC → phone: registers the file and returns the "file_start" answer.
+        public static Dictionary<string, object> StartDownload(Session owner, int id, string path, bool turbo)
+        {
+            try
+            {
+                long size = new FileInfo(path).Length;
+                var job = Add(owner, id, path, size, false);
+                job.Turbo = turbo;
+                return R("file_start", "id", id, "name", Path.GetFileName(path), "size", size,
+                    "tok", job.Token, "dport", Port, "parts", Parts, "block", Block);
+            }
+            catch (Exception ex) { return R("file_error", "id", id, "err", ex.Message); }
+        }
+
+        /// Phone → PC over Turbo: creates the file and returns the "put_ready" answer.
+        /// (Normal uploads are started by the session, which also owns their file.)
+        public static Dictionary<string, object> StartTurboUpload(int id, string name, string dir, long size)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) dir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                name = Path.GetFileName(string.IsNullOrEmpty(name) ? "file" : name);
+                foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+                string path = Session.Unique(dir, name);
+                var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 256 * 1024);
+                try { if (size > 0) fs.SetLength(size); } catch { }
+                var job = Add(null, id, path, size, true, fs);
+                job.Turbo = true;
+                return R("put_ready", "id", id, "path", path, "tok", job.Token, "dport", Port, "parts", Parts, "block", Block);
+            }
+            catch (Exception ex) { return R("put_error", "id", id, "err", ex.Message); }
+        }
+
+        /// A Turbo transfer finished: closes the file (uploads: trimmed to len) and forgets the job.
+        public static void Finish(string tok, long len)
+        {
+            Job j;
+            lock (Jobs) { if (!Jobs.TryGetValue(tok ?? "", out j)) return; Jobs.Remove(tok); }
+            if (!j.Upload) return;
+            lock (j.UpLock)
+            {
+                if (j.Up == null) return;
+                try { if (len >= 0 && j.Up.Length != len) j.Up.SetLength(len); } catch { }
+                try { j.Up.Dispose(); } catch { }
+                j.Up = null;
+            }
+            try { Program.Tray.Notify("File received", Path.GetFileName(j.Path) + " was saved to " + Path.GetDirectoryName(j.Path)); } catch { }
+        }
+
+        /// A Turbo transfer was cancelled from the phone: stops it and deletes a half-received file.
+        public static void CancelTok(string tok)
+        {
+            Job j;
+            lock (Jobs) { if (!Jobs.TryGetValue(tok ?? "", out j)) return; Jobs.Remove(tok); }
+            FileStream fs;
+            lock (j.UpLock) { fs = j.Up; }
+            Stop(j);
+            if (j.Upload && j.Turbo) { try { fs?.Dispose(); File.Delete(j.Path); } catch { } }
+        }
+
+        /// Forgets Turbo jobs nobody has touched for 10 minutes (deleting half-received files).
+        public static void Reap()
+        {
+            var old = new List<Job>();
+            long cutoff = DateTime.UtcNow.AddMinutes(-10).Ticks;
+            lock (Jobs)
+            {
+                foreach (var j in Jobs.Values)
+                {
+                    int n; lock (j.Conns) n = j.Conns.Count;
+                    if (n == 0 && j.LastActive < cutoff) old.Add(j);
+                }
+                foreach (var j in old) Jobs.Remove(j.Token);
+            }
+            foreach (var j in old)
+            {
+                FileStream fs;
+                lock (j.UpLock) { fs = j.Up; }
+                Stop(j);
+                if (j.Upload && j.Turbo) { try { fs?.Dispose(); File.Delete(j.Path); } catch { } }
+            }
         }
 
         static void Stop(Job j)
@@ -98,12 +194,13 @@ namespace PCRemote
             var l = new TcpListener(IPAddress.Any, Port);
             l.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             l.Start();
+            new Thread(() => { while (true) { Thread.Sleep(60000); try { Reap(); } catch { } } }) { IsBackground = true, Name = "fast-reap" }.Start();
             try
             {
                 while (true)
                 {
                     var c = l.AcceptTcpClient();
-                    new Thread(() => Handle(c)) { IsBackground = true, Name = "fast" }.Start();
+                    new Thread(() => Serve(c)) { IsBackground = true, Name = "fast" }.Start();
                 }
             }
             finally { l.Stop(); }
@@ -120,7 +217,8 @@ namespace PCRemote
             }
         }
 
-        static void Handle(TcpClient c)
+        /// Serves one data connection (one the phone opened to us, or one we opened to the phone for Turbo).
+        public static void Serve(TcpClient c)
         {
             Job job = null;
             try
@@ -184,6 +282,7 @@ namespace PCRemote
                     long nextOff = Interlocked.Add(ref job.Next, Block) - Block;
                     int nextLen = nextOff < job.Size ? ReadAt(fs, nextOff, bufs[1 - cur], (int)Math.Min(Block, job.Size - nextOff)) : 0;
                     ns.EndWrite(ar);
+                    job.Touch();
                     off = nextOff; len = nextLen; cur = 1 - cur;
                 }
             }
@@ -234,6 +333,7 @@ namespace PCRemote
                     job.Up.Position = off;
                     job.Up.Write(buf, 0, len);
                 }
+                job.Touch();
             }
         }
     }

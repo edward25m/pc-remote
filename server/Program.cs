@@ -64,7 +64,14 @@ namespace PCRemote
 
                 // Stay responsive even when a game is using the whole PC
                 try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
-                Tray = new TrayApp(firstRun, Array.IndexOf(args, "--updated") >= 0);
+                bool updated = Array.IndexOf(args, "--updated") >= 0;
+                try
+                {
+                    string flag = Path.Combine(Config.Dir, "updated.flag");
+                    if (File.Exists(flag)) { updated = true; File.Delete(flag); }
+                }
+                catch { }
+                Tray = new TrayApp(firstRun, updated);
                 Application.Run(Tray);
             }
         }
