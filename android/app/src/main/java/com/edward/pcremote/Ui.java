@@ -170,11 +170,19 @@ public final class Ui {
         LinearLayout bar = hbox(a);
         bar.setBackgroundColor(BAR);
         int p = dp(a, 8);
-        bar.setPadding(p, p, p, p);
-        TextView back = text(a, "←", 24, TEXT);
-        back.setPadding(dp(a, 12), dp(a, 4), dp(a, 16), dp(a, 4));
-        back.setOnClickListener(v -> a.finish());
-        bar.addView(back);
+        bar.setPadding(p, dp(a, 4), p, dp(a, 4));
+        IconKey back = new IconKey(a, "arrow_back", null);
+        back.fill = 0;
+        back.fillDown = CARD2;
+        back.ink = TEXT;
+        back.iconDp = 28;
+        back.radiusDp = 24;
+        back.fireOnUp = true;
+        back.onTap = a::finish;
+        back.setContentDescription("Back");
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(dp(a, 48), dp(a, 48));
+        bl.setMarginEnd(dp(a, 8));
+        bar.addView(back, bl);
         TextView t = text(a, title, 20, TEXT);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         bar.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -217,6 +225,28 @@ public final class Ui {
         t.setLetterSpacing(0.08f);
         t.setPadding(dp(c, 4), dp(c, 18), 0, dp(c, 8));
         return t;
+    }
+
+    /** Marks a Win / Alt / Ctrl / Shift button so {@link #paintMods} can light it up while it's held. */
+    public static final class ModTag {
+        final int vk; final float radius;
+        public ModTag(int vk, float radiusDp) { this.vk = vk; this.radius = radiusDp; }
+    }
+
+    /** Lights up (blue) every Win / Alt / Ctrl / Shift button under root that's currently held. */
+    public static void paintMods(View root) {
+        if (root == null) return;
+        Object tag = root.getTag();
+        if (tag instanceof ModTag) {
+            ModTag m = (ModTag) tag;
+            boolean on = Conn.get().isHeld(m.vk);
+            setBg(root, on ? ACCENT : CARD2, m.radius);
+            if (root instanceof TextView) ((TextView) root).setTextColor(on ? WHITE : TEXT);
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) root;
+            for (int i = 0; i < g.getChildCount(); i++) paintMods(g.getChildAt(i));
+        }
     }
 
     public static void toast(Context c, String s) {

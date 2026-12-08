@@ -30,7 +30,9 @@ public class QuickKeysActivity extends BaseActivity {
         List<String> sel = QuickKeys.selected(this);
         box.addView(Ui.text(this, "This row is always shown on the Mouse and Screen pages. Tap ＋ to add a key, ▲▼ to reorder, ✕ to remove.\n\n"
                 + "Alt+Tab: tap to open the window switcher, tap again for the next window (hold for the previous one). "
-                + "It picks the window a moment after your last tap, or straight away when you touch the touchpad.", 14, Ui.MUTED));
+                + "It picks the window a moment after your last tap, or straight away when you touch the touchpad.\n\n"
+                + "Win, Alt, Ctrl and Shift: tap to press them, or hold for a moment to keep them down for the next key "
+                + "(hold Win, then tap R on the keyboard = Win+R). Tap a lit-up key again to let go.", 14, Ui.MUTED));
 
         box.addView(Ui.section(this, "In your row (" + sel.size() + ")"));
         for (int i = 0; i < sel.size(); i++) {

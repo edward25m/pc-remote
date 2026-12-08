@@ -42,6 +42,10 @@ public class SettingsActivity extends BaseActivity {
         box.addView(link("Choose quick keys", "The shortcut strip on the Mouse and Screen pages (tap ▲ on it to see them all): Alt+Tab, Alt+F4, Win, copy/paste… or make your own",
                 () -> startActivity(new Intent(this, QuickKeysActivity.class))), lp());
 
+        box.addView(Ui.section(this, "PotPlayer"));
+        box.addView(link("PotPlayer buttons", "Subtitle search next to the media keys and a subtitle row (on/off, slower, faster) on the Mouse page, shown only while PotPlayer is open. Turn the row on or off and change the keys here.",
+                () -> startActivity(new Intent(this, PotPlayerActivity.class))), lp());
+
         box.addView(Ui.section(this, "Notification bar"));
         box.addView(link("Choose buttons", "Media keys, Alt+F4, your own buttons…", () -> startActivity(new Intent(this, NotifBarActivity.class))), lp());
 

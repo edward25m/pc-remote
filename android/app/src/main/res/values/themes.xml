@@ -8,6 +8,7 @@
         <item name="android:textColorPrimary">#0F172A</item>
         <item name="android:textColorSecondary">#64748B</item>
         <item name="android:alertDialogTheme">@style/Dialog</item>
+        <item name="android:editTextStyle">@style/EditNoAutofill</item>
     </style>
     <style name="AppTheme.Night" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorPrimary">#2563EB</item>
@@ -17,6 +18,7 @@
         <item name="android:textColorPrimary">#F5F5F5</item>
         <item name="android:textColorSecondary">#9CA3AF</item>
         <item name="android:alertDialogTheme">@style/Dialog.Night</item>
+        <item name="android:editTextStyle">@style/EditNoAutofill.Night</item>
     </style>
     <style name="AppTheme.Fullscreen" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorAccent">#3B82F6</item>
@@ -32,9 +34,18 @@
     <style name="Dialog" parent="android:Theme.Material.Light.Dialog.Alert">
         <item name="android:colorAccent">#2563EB</item>
         <item name="android:windowBackground">@drawable/dialog_bg</item>
+        <item name="android:editTextStyle">@style/EditNoAutofill</item>
     </style>
     <style name="Dialog.Night" parent="android:Theme.Material.Dialog.Alert">
         <item name="android:colorAccent">#60A5FA</item>
         <item name="android:windowBackground">@drawable/dialog_bg_night</item>
+        <item name="android:editTextStyle">@style/EditNoAutofill.Night</item>
+    </style>
+    <!-- Text boxes in this app are for the PC/TV, never logins: keep password managers (Proton Pass…) away -->
+    <style name="EditNoAutofill" parent="android:Widget.Material.Light.EditText">
+        <item name="android:importantForAutofill">no</item>
+    </style>
+    <style name="EditNoAutofill.Night" parent="android:Widget.Material.EditText">
+        <item name="android:importantForAutofill">no</item>
     </style>
 </resources>

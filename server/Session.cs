@@ -111,7 +111,7 @@ namespace PCRemote
             finally { Kill(); }
         }
 
-        static readonly HashSet<string> Slow = new HashSet<string> { "ls", "open", "run", "run_app", "power", "stream", "clip", "mkdir", "ren" };
+        static readonly HashSet<string> Slow = new HashSet<string> { "ls", "open", "run", "run_app", "power", "stream", "clip", "mkdir", "ren", "pot_q", "pot_keys" };
 
         void SafeHandle(Dictionary<string, object> m)
         {
@@ -193,6 +193,7 @@ namespace PCRemote
             SendSafe(M("welcome", "id", Config.Data.Id, "name", Config.Data.Name, "ver", Program.Version,
                 "bt", Server.BtAddress, "sw", b.Width, "sh", b.Height, "transport", Transport));
             Program.Tray.Connected(DeviceName, Transport);
+            ThreadPool.QueueUserWorkItem(_ => SendSafe(M("pot", "on", PotPlayer.Refresh())));
         }
 
         void Handle(Dictionary<string, object> m)
@@ -210,6 +211,14 @@ namespace PCRemote
                 case "keys": WarnIfBlocked(); Input.Combo(m.A("vks").Select(x => Convert.ToInt32(x)).ToList()); break;
                 case "kd": Input.KeyDown(m.I("vk")); break;
                 case "ku": Input.KeyUp(m.I("vk")); break;
+
+                // ---- PotPlayer (subtitle buttons) ----
+                case "pot_q": SendSafe(M("pot", "on", PotPlayer.Refresh())); break;
+                case "pot_keys":
+                    WarnIfBlocked();
+                    if (!PotPlayer.SendKeys(m.A("vks").Select(x => Convert.ToInt32(x)).ToList()))
+                        SendSafe(M("error", "msg", "PotPlayer isn't open on " + Config.Data.Name + "."));
+                    break;
 
                 // ---- power ----
                 case "power": Power(m.S("a")); break;

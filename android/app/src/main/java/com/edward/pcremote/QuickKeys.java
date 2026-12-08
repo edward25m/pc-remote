@@ -43,6 +43,10 @@ public final class QuickKeys {
     /** Added once to people's existing strips (things most people use several times a day). */
     private static final List<String> ADDED_V2 = Arrays.asList("windesk", "play", "f5", "closetab", "snip");
 
+    /** Single-key items that can be held (see {@link Hold}). */
+    private static final java.util.Map<String, Integer> MODS = new java.util.HashMap<>();
+    static { MODS.put("win", Keys.WIN); MODS.put("alt", Keys.ALT); MODS.put("ctrl", Keys.CTRL); MODS.put("shift", Keys.SHIFT); }
+
     private QuickKeys() {}
 
     public static List<Item> builtIn() {
@@ -163,7 +167,7 @@ public final class QuickKeys {
     private static void switchTap(int mod, boolean backwards) {
         Conn conn = Conn.get();
         if (heldMod != mod) { releaseNow(); conn.keyDown(mod); heldMod = mod; }
-        if (backwards) conn.keys(Keys.SHIFT, Keys.TAB); else conn.keys(Keys.TAB);
+        if (backwards) conn.keysPlain(Keys.SHIFT, Keys.TAB); else conn.keysPlain(Keys.TAB);
         h.removeCallbacks(release);
         h.postDelayed(release, 1100); // stop switching a moment after your last tap
     }
@@ -195,8 +199,14 @@ public final class QuickKeys {
             Item it = find(a, id);
             if (it == null) continue;
             TextView t = chip(a, it.label);
-            t.setOnClickListener(v -> { Ui.haptic(v); run(a, it); });
-            if (it.switchMod != 0) t.setOnLongClickListener(v -> { Ui.haptic(v); switchTap(it.switchMod, true); return true; });
+            Integer mod = MODS.get(it.id);
+            if (mod != null) {
+                // Win / Alt / Ctrl / Shift: tap = press it, hold 0.2 s = keep it down for the next key (Win+R)
+                Hold.modifier(t, mod, 12, () -> run(a, it));
+            } else {
+                t.setOnClickListener(v -> { Ui.haptic(v); run(a, it); });
+                if (it.switchMod != 0) t.setOnLongClickListener(v -> { Ui.haptic(v); switchTap(it.switchMod, true); return true; });
+            }
             chips.add(t);
         }
         TextView edit = chip(a, "✎ Edit");
@@ -235,6 +245,7 @@ public final class QuickKeys {
             line.addView(toggle, tl);
             strip.addView(line, Ui.lp(-1, -2));
         }
+        Ui.paintMods(strip);
     }
 
     private static TextView chip(Activity a, String label) {

@@ -15,11 +15,6 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
-
 /**
  * Keyboard for the PC, in two parts:
  *  - inputView: the text you've typed (put it near the top of the screen). It keeps everything you type.
@@ -29,8 +24,6 @@ public class KeyboardBar {
     public final LinearLayout inputView;
     public final HorizontalScrollView keysView;
     private final EndEditText input;
-    private final Set<Integer> mods = new LinkedHashSet<>();
-    private final List<TextView> modViews = new ArrayList<>();
     private final Activity a;
     private boolean suppress, shown;
     /** Told when the keyboard opens or closes, so the screen can make room for the touchpad. */
@@ -67,6 +60,7 @@ public class KeyboardBar {
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO); // not a password box: no password-manager pop-ups
         input.setMaxLines(2);
         input.setVerticalScrollBarEnabled(true);
         input.setGravity(Gravity.TOP | Gravity.START);
@@ -141,23 +135,11 @@ public class KeyboardBar {
 
     private boolean imeWasVisible;
 
-    private void typed(String s) {
-        if (mods.isEmpty()) { Conn.get().text(s); return; }
-        for (char c : s.toCharArray()) {
-            Integer vk = Keys.forChar(c);
-            if (vk != null) press(vk); else Conn.get().text(String.valueOf(c));
-        }
-    }
+    /** Typed text goes to the PC; a held Win / Alt / Ctrl / Shift is pressed with the first letter (Win+R…). */
+    private void typed(String s) { Conn.get().text(s); }
 
-    /** Presses a key together with any held modifiers (which are then released). */
-    private void press(int vk) {
-        int[] combo = new int[mods.size() + 1];
-        int i = 0;
-        for (int m : mods) combo[i++] = m;
-        combo[i] = vk;
-        Conn.get().keys(combo);
-        if (!mods.isEmpty()) { mods.clear(); refreshMods(); }
-    }
+    /** Presses a key together with any held Win / Alt / Ctrl / Shift (which are then let go). */
+    private void press(int vk) { Conn.get().keys(vk); }
 
     private void appendQuietly(String s) { suppress = true; input.append(s); suppress = false; }
     private void clearField() { suppress = true; input.setText(""); suppress = false; }
@@ -180,29 +162,17 @@ public class KeyboardBar {
         t.setOnClickListener(v -> { Ui.haptic(v); press(vk); });
     }
 
+    /** Ctrl / Alt / Shift / Win: tap (or hold) to keep it down for the next key; tap again to let go. */
     private void mod(LinearLayout row, String label, int vk) {
         TextView t = keyView(row, label);
-        t.setTag(vk);
-        modViews.add(t);
-        t.setOnClickListener(v -> {
-            Ui.haptic(v);
-            if (!mods.remove(vk)) mods.add(vk);
-            refreshMods();
-        });
-    }
-
-    private void refreshMods() {
-        for (TextView t : modViews) {
-            boolean on = mods.contains((Integer) t.getTag());
-            Ui.setBg(t, on ? Ui.ACCENT : Ui.CARD2, 10);
-            t.setTextColor(on ? Ui.WHITE : Ui.TEXT);
-        }
+        Hold.modifier(t, vk, 10, () -> Conn.get().hold(vk, true));
     }
 
     public void show() {
         shown = true;
         inputView.setVisibility(View.VISIBLE);
         keysView.setVisibility(View.VISIBLE);
+        Ui.paintMods(keysView);
         input.requestFocus();
         input.postDelayed(() -> {
             InputMethodManager imm = (InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE);

@@ -35,9 +35,12 @@ final class BtWidget {
     private final Map<String, Boolean> busy = new HashMap<>();
     private AlertDialog dlg;
     private LinearLayout dlgList;
+    /** Small pill for a title bar (Mouse page): Bluetooth icon + name, blue while connected. Tap to (dis)connect. */
+    private final boolean compact;
 
     BtWidget(Activity a, int rowColor) {
         this.a = a;
+        this.compact = false;
         view = Ui.hbox(a);
         view.setBackground(Ui.round(a, rowColor, 20));
         int p = Ui.dp(a, 10);
@@ -67,6 +70,36 @@ final class BtWidget {
         btn = pill("");
         btn.setOnClickListener(v -> { Ui.haptic(v); tapButton(); });
         view.addView(btn, new LinearLayout.LayoutParams(-2, Ui.dp(a, 40)));
+        render();
+    }
+
+    /** The compact pill version. */
+    BtWidget(Activity a) {
+        this.a = a;
+        this.compact = true;
+        view = Ui.hbox(a);
+        view.setGravity(Gravity.CENTER_VERTICAL);
+        view.setPadding(Ui.dp(a, 6), 0, Ui.dp(a, 14), 0);
+        view.setMinimumHeight(Ui.dp(a, 40));
+
+        icon = new TvViews.Key(a, "bt", null, null, false, null);
+        icon.fill = 0;
+        icon.fillDown = 0;
+        icon.iconDp = 20;
+        icon.onTap = this::tapButton;
+        view.addView(icon, new LinearLayout.LayoutParams(Ui.dp(a, 30), Ui.dp(a, 30)));
+
+        title = Ui.text(a, "", 14, Ui.TEXT);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setMaxWidth(Ui.dp(a, 140));
+        title.setPadding(Ui.dp(a, 2), 0, 0, 0);
+        view.addView(title, new LinearLayout.LayoutParams(-2, -2));
+        sub = Ui.text(a, "", 12, Ui.MUTED); // not shown in the pill
+        btn = pill("");                      // not shown in the pill
+        view.setClickable(true);
+        view.setOnClickListener(v -> { Ui.haptic(v); tapButton(); });
         render();
     }
 
@@ -109,7 +142,27 @@ final class BtWidget {
     private void render() {
         boolean show = !hidden && conn.isConnected() && count() > 0;
         view.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (show) {
+        if (show && compact) {
+            boolean on;
+            if (count() == 1) {
+                JSONObject d = devs.optJSONObject(0);
+                String n = d.optString("name");
+                on = d.optBoolean("on");
+                Boolean want = busy.get(n);
+                title.setText(want != null ? n + " …" : n);
+                view.setContentDescription(n + (on ? ", connected. Tap to disconnect" : ", not connected. Tap to connect"));
+            } else {
+                int n = 0;
+                for (int i = 0; i < count(); i++) if (devs.optJSONObject(i).optBoolean("on")) n++;
+                on = n > 0;
+                title.setText(n > 0 ? n + " connected" : count() + " devices");
+                view.setContentDescription("Bluetooth devices");
+            }
+            Ui.setBg(view, on ? Ui.ACCENT : Ui.CARD2, 20);
+            title.setTextColor(on ? Ui.WHITE : Ui.TEXT);
+            icon.ink = on ? Ui.WHITE : TvViews.icon();
+            icon.invalidate();
+        } else if (show) {
             if (count() == 1) {
                 JSONObject d = devs.optJSONObject(0);
                 String n = d.optString("name");

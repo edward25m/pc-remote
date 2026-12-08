@@ -6,6 +6,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.view.View;
 
 import org.json.JSONObject;
 
@@ -22,6 +23,8 @@ public abstract class BaseActivity extends Activity implements Conn.Listener {
     @Override protected void onCreate(Bundle b) {
         if (keepTheme) Ui.loadColors(this); else Ui.apply(this);
         super.onCreate(b);
+        // No password-manager pop-ups ("Save password?") for the typing boxes: they're for the PC, not logins.
+        getWindow().getDecorView().setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         conn = Conn.get();
         conn.init(this);
         Transfers.init(this);
@@ -35,6 +38,8 @@ public abstract class BaseActivity extends Activity implements Conn.Listener {
     }
 
     @Override protected void onPause() {
+        conn.clearHeld(); // a held Win/Alt/Ctrl/Shift doesn't follow you out of the screen
+        cancelAutofill();
         conn.removeListener(this);
         Watcher.screenHidden();
         super.onPause();
@@ -56,6 +61,16 @@ public abstract class BaseActivity extends Activity implements Conn.Listener {
     private boolean toldReconnecting;
     private static boolean blockedShown;
 
+    /** Lights up held Win / Alt / Ctrl / Shift buttons wherever they are on this screen. */
+    @Override public void onMods() { Ui.paintMods(getWindow().getDecorView()); }
+
+    private void cancelAutofill() {
+        try {
+            android.view.autofill.AutofillManager af = getSystemService(android.view.autofill.AutofillManager.class);
+            if (af != null) af.cancel();
+        } catch (Exception ignored) {}
+    }
+
     /** Screens that stream something (screen view, file list) restart it here. */
     protected void onReconnected() {}
 
@@ -73,7 +88,7 @@ public abstract class BaseActivity extends Activity implements Conn.Listener {
         if ((k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN)
                 && !"off".equals(Prefs.volMode(this)) && conn.isConnected()) {
             if (e.getAction() == KeyEvent.ACTION_DOWN)
-                conn.keys(k == KeyEvent.KEYCODE_VOLUME_UP ? Keys.VOLUP : Keys.VOLDOWN);
+                conn.keysPlain(k == KeyEvent.KEYCODE_VOLUME_UP ? Keys.VOLUP : Keys.VOLDOWN);
             return true;
         }
         return super.dispatchKeyEvent(e);

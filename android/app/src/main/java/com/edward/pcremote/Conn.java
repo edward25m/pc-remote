@@ -40,6 +40,8 @@ public final class Conn {
     public interface Listener {
         default void onState(int state) {}
         default void onMessage(String type, JSONObject m) {}
+        /** A held Win / Alt / Ctrl / Shift was picked up or used. */
+        default void onMods() {}
     }
 
     public interface FrameSink { void onFrame(byte[] jpeg); }
@@ -446,14 +448,76 @@ public final class Conn {
         });
     }
 
+    // ---- held keys: hold Win / Alt / Ctrl / Shift for 0.2 s and it's added to the next key you press ----
+    private final java.util.LinkedHashSet<Integer> held = new java.util.LinkedHashSet<>();
+
+    public boolean isHeld(int vk) { synchronized (held) { return held.contains(vk); } }
+
+    public void hold(int vk, boolean on) {
+        synchronized (held) { if (on) held.add(vk); else held.remove(vk); }
+        modsChanged();
+    }
+
+    /** Lets go of every held key without pressing anything. */
+    public void clearHeld() {
+        boolean had;
+        synchronized (held) { had = !held.isEmpty(); held.clear(); }
+        if (had) modsChanged();
+    }
+
+    private int[] takeHeld() {
+        int[] out;
+        synchronized (held) {
+            out = new int[held.size()];
+            int i = 0;
+            for (int v : held) out[i++] = v;
+            held.clear();
+        }
+        if (out.length > 0) modsChanged();
+        return out;
+    }
+
+    private void modsChanged() { main.post(() -> { for (Listener l : listeners) l.onMods(); }); }
+
+    /** Presses a shortcut, together with any held Win / Alt / Ctrl / Shift (which are then let go). */
     public void keys(int... vks) {
+        int[] mods = takeHeld();
+        if (mods.length == 0) { keysPlain(vks); return; }
+        java.util.LinkedHashSet<Integer> all = new java.util.LinkedHashSet<>();
+        for (int m : mods) all.add(m);
+        for (int v : vks) all.add(v);
+        int[] combo = new int[all.size()];
+        int i = 0;
+        for (int v : all) combo[i++] = v;
+        keysPlain(combo);
+    }
+
+    /** Presses a shortcut exactly as given, leaving held keys alone (media keys, volume, Alt+Tab steps). */
+    public void keysPlain(int... vks) {
         JSONArray a = new JSONArray();
         for (int v : vks) a.put(v);
         send(msg("keys", "vks", a));
     }
+
     public void keyDown(int vk) { send(msg("kd", "vk", vk)); }
     public void keyUp(int vk) { send(msg("ku", "vk", vk)); }
-    public void text(String s) { if (s != null && !s.isEmpty()) send(msg("txt", "s", s)); }
+
+    /** Types text. If Win / Alt / Ctrl / Shift is held, the first character is pressed with it (Win+R…). */
+    public void text(String s) {
+        if (s == null || s.isEmpty()) return;
+        int[] mods = takeHeld();
+        if (mods.length > 0) {
+            Integer vk = Keys.forChar(s.charAt(0));
+            if (vk != null) {
+                int[] combo = java.util.Arrays.copyOf(mods, mods.length + 1);
+                combo[mods.length] = vk;
+                keysPlain(combo);
+                s = s.substring(1);
+                if (s.isEmpty()) return;
+            }
+        }
+        send(msg("txt", "s", s));
+    }
     public void power(String a) { send(msg("power", "a", a)); }
     public void run(String cmd) { send(msg("run", "cmd", cmd)); }
 

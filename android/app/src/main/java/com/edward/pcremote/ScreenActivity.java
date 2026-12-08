@@ -51,7 +51,16 @@ public class ScreenActivity extends BaseActivity {
         bar.setBackgroundColor(0xAA0B1220);
         int p = Ui.dp(this, 6);
         bar.setPadding(p, p, p, p);
-        bar.addView(barBtn("←", v -> finish()));
+        IconKey back = new IconKey(this, "arrow_back", null);
+        back.fill = 0;
+        back.fillDown = 0x33FFFFFF;
+        back.ink = Ui.WHITE;
+        back.iconDp = 26;
+        back.radiusDp = 22;
+        back.fireOnUp = true;
+        back.onTap = this::finish;
+        back.setContentDescription("Back");
+        bar.addView(back, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
         bar.addView(barBtn("⌨", v -> kb.toggle()));
         qBtn = barBtn("Quality: " + QNAME[q], v -> cycleQuality());
         bar.addView(qBtn);

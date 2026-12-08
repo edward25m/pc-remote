@@ -45,6 +45,10 @@ public final class Keys {
             String k = raw.trim().toLowerCase(Locale.US);
             if (k.isEmpty()) { if (combo.contains("++")) k = "="; else continue; }
             Integer vk = NAMES.get(k);
+            if (vk == null && k.length() == 1 && SHIFTED.indexOf(k.charAt(0)) >= 0) {
+                if (!out.contains(SHIFT)) out.add(SHIFT);
+                vk = forChar(BASE.charAt(SHIFTED.indexOf(k.charAt(0))));
+            }
             if (vk == null && k.length() == 1) vk = forChar(k.charAt(0));
             if (vk == null && k.matches("f([1-9]|1[0-9]|2[0-4])")) vk = F1 + Integer.parseInt(k.substring(1)) - 1;
             if (vk == null) return null;
@@ -53,13 +57,18 @@ public final class Keys {
         return out.isEmpty() ? null : out;
     }
 
-    /** Key code for a letter or digit, or null. */
+    /** Key code for a letter, digit, space, Enter or punctuation key, or null. */
     public static Integer forChar(char c) {
+        if (c == ' ') return SPACE;
+        if (c == '\n') return ENTER;
+        if (c == '\t') return TAB;
         c = Character.toUpperCase(c);
         if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return (int) c;
-        Integer v = NAMES.get(String.valueOf(c));
-        return v;
+        return NAMES.get(String.valueOf(c));
     }
+
+    /** Symbols typed with Shift on a normal keyboard → the key they're on ("<" is Shift + the comma key). */
+    private static final String SHIFTED = "<>?:\"{}|~_!@#$%^&*()", BASE = ",./;'[]\\`-1234567890";
 
     // ---------------- actions (notification bar + custom buttons) ----------------
 

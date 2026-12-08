@@ -140,6 +140,63 @@ final class TvViews {
                 if (name.equals("right")) { path.moveTo(cx - r * 0.7f, cy - r * 1.4f); path.lineTo(cx + r * 0.7f, cy); path.lineTo(cx - r * 0.7f, cy + r * 1.4f); }
                 c.drawPath(path, p);
                 break;
+            case "arrow_back":
+                c.drawLine(l + 19.5f * u, cy, l + 5 * u, cy, p);
+                path.moveTo(l + 11.5f * u, t + 5.5f * u); path.lineTo(l + 5 * u, cy); path.lineTo(l + 11.5f * u, t + 18.5f * u);
+                c.drawPath(path, p);
+                break;
+            case "numpad": // phone dial pad: 3 x 3 dots and one below
+                p.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++)
+                    c.drawCircle(l + (6 + 6 * i) * u, t + (3.5f + 5.5f * j) * u, 1.75f * u, p);
+                c.drawCircle(cx, t + 20 * u, 1.75f * u, p);
+                break;
+            case "arrows": // four arrow heads, like the arrow keys
+                p.setStyle(Paint.Style.FILL);
+                path.moveTo(cx, t + 2.5f * u); path.lineTo(cx + 4 * u, t + 7.5f * u); path.lineTo(cx - 4 * u, t + 7.5f * u); path.close();
+                path.moveTo(cx, t + 21.5f * u); path.lineTo(cx + 4 * u, t + 16.5f * u); path.lineTo(cx - 4 * u, t + 16.5f * u); path.close();
+                path.moveTo(l + 2.5f * u, cy); path.lineTo(l + 7.5f * u, cy - 4 * u); path.lineTo(l + 7.5f * u, cy + 4 * u); path.close();
+                path.moveTo(l + 21.5f * u, cy); path.lineTo(l + 16.5f * u, cy - 4 * u); path.lineTo(l + 16.5f * u, cy + 4 * u); path.close();
+                c.drawPath(path, p);
+                c.drawCircle(cx, cy, 1.8f * u, p);
+                break;
+            case "enter": // ↵
+                path.moveTo(l + 19 * u, t + 5 * u); path.lineTo(l + 19 * u, t + 13.5f * u); path.lineTo(l + 5.5f * u, t + 13.5f * u);
+                path.moveTo(l + 9.5f * u, t + 9.5f * u); path.lineTo(l + 5.5f * u, t + 13.5f * u); path.lineTo(l + 9.5f * u, t + 17.5f * u);
+                c.drawPath(path, p);
+                break;
+            case "prev":
+                p.setStyle(Paint.Style.FILL);
+                c.drawRoundRect(new RectF(l + 4.5f * u, t + 6 * u, l + 7 * u, t + 18 * u), u, u, p);
+                path.moveTo(l + 19.5f * u, t + 6 * u); path.lineTo(l + 8.5f * u, cy); path.lineTo(l + 19.5f * u, t + 18 * u); path.close();
+                c.drawPath(path, p);
+                break;
+            case "next":
+                p.setStyle(Paint.Style.FILL);
+                c.drawRoundRect(new RectF(l + 17 * u, t + 6 * u, l + 19.5f * u, t + 18 * u), u, u, p);
+                path.moveTo(l + 4.5f * u, t + 6 * u); path.lineTo(l + 15.5f * u, cy); path.lineTo(l + 4.5f * u, t + 18 * u); path.close();
+                c.drawPath(path, p);
+                break;
+            case "playpause":
+                p.setStyle(Paint.Style.FILL);
+                path.moveTo(l + 2.5f * u, t + 6 * u); path.lineTo(l + 11.5f * u, cy); path.lineTo(l + 2.5f * u, t + 18 * u); path.close();
+                c.drawPath(path, p);
+                c.drawRoundRect(new RectF(l + 14 * u, t + 6 * u, l + 16.6f * u, t + 18 * u), u, u, p);
+                c.drawRoundRect(new RectF(l + 19 * u, t + 6 * u, l + 21.6f * u, t + 18 * u), u, u, p);
+                break;
+            case "voldown":
+            case "volup":
+                path.moveTo(l + 2.5f * u, t + 9.5f * u); path.lineTo(l + 6.5f * u, t + 9.5f * u); path.lineTo(l + 11.5f * u, t + 5 * u);
+                path.lineTo(l + 11.5f * u, t + 19 * u); path.lineTo(l + 6.5f * u, t + 14.5f * u); path.lineTo(l + 2.5f * u, t + 14.5f * u); path.close();
+                c.drawPath(path, p);
+                c.drawLine(l + 15 * u, cy, l + 21.5f * u, cy, p);
+                if (name.equals("volup")) c.drawLine(l + 18.25f * u, cy - 3.25f * u, l + 18.25f * u, cy + 3.25f * u, p);
+                break;
+            case "cc": // subtitles
+                c.drawRoundRect(new RectF(l + 2 * u, t + 4.5f * u, l + 22 * u, t + 19.5f * u), 3 * u, 3 * u, p);
+                c.drawArc(new RectF(l + 5.5f * u, t + 9 * u, l + 11.5f * u, t + 15 * u), 45, 270, false, p);
+                c.drawArc(new RectF(l + 12.5f * u, t + 9 * u, l + 18.5f * u, t + 15 * u), 45, 270, false, p);
+                break;
             case "bt":
                 path.moveTo(l + 7 * u, t + 7.5f * u); path.lineTo(l + 16.5f * u, t + 16 * u); path.lineTo(cx, t + 20.5f * u);
                 path.lineTo(cx, t + 3.5f * u); path.lineTo(l + 16.5f * u, t + 8 * u); path.lineTo(l + 7 * u, t + 16.5f * u);

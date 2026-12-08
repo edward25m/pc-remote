@@ -13,6 +13,11 @@ File transfers and screen streaming stay on the local link (no mobile data).
 3. Put both on the same Wi-Fi (or connect the PC to the phone's hotspot) and open the app. Click **Allow** on the PC the first time.
 4. **Bluetooth:** pair the phone with the PC once in Windows Settings → Bluetooth & devices, then pick the PC under Bluetooth in **Switch PC**.
 
+## PotPlayer
+While PotPlayer is open on the PC, the Mouse page shows a subtitle-search button next to the media keys and a
+row of subtitle buttons (on/off, slower, faster). They press PotPlayer's own shortcuts, so set them to match
+PotPlayer → Preferences (F5) → Hotkeys, in the phone app under Settings → PotPlayer buttons.
+
 ## TV remote (Hisense VIDAA)
 The **TV remote** tile controls a Hisense VIDAA TV straight from the phone over Wi-Fi (the PC isn't needed):
 power, arrows/OK, Home, Back, Menu, volume, channels, playback, numbers, colour keys, inputs and apps.

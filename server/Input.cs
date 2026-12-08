@@ -91,14 +91,56 @@ namespace PCRemote
             if (dx != 0) Send(Mouse(MOUSEEVENTF_HWHEEL, 0, 0, unchecked((uint)dx)));
         }
 
+        [DllImport("user32.dll")] static extern short VkKeyScanEx(char ch, IntPtr hkl);
+        [DllImport("user32.dll")] static extern uint MapVirtualKeyEx(uint uCode, uint uMapType, IntPtr hkl);
+        [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
+        [DllImport("user32.dll")] static extern short GetKeyState(int vk);
+
+        /// Keyboard layout of the window in front (what the typed keys will be read with).
+        static IntPtr Layout()
+        {
+            IntPtr w = GetForegroundWindow();
+            IntPtr hkl = w == IntPtr.Zero ? IntPtr.Zero : GetKeyboardLayout(GetWindowThreadProcessId(w, IntPtr.Zero));
+            return hkl == IntPtr.Zero ? GetKeyboardLayout(0) : hkl;
+        }
+
+        /// Types text. Characters that are on the PC's keyboard are pressed as real keys (with Shift when needed),
+        /// so apps that listen for keys (hotkey boxes, games, players) see "S" rather than "Packet".
+        /// Anything else (emoji, accents, symbols not on the keyboard) is sent as a Unicode character.
         public static void Text(string s)
         {
             if (string.IsNullOrEmpty(s)) return;
+            IntPtr hkl = Layout();
+            bool caps = (GetKeyState(0x14) & 1) != 0;
             var list = new List<INPUT>();
-            foreach (char c in s)
+            for (int i = 0; i < s.Length; i++)
             {
-                if (c == '\n') { list.Add(Key(0x0D, false)); list.Add(Key(0x0D, true)); continue; }
+                char c = s[i];
+                if (c == '\r' && i + 1 < s.Length && s[i + 1] == '\n') continue;
+                if (c == '\n' || c == '\r') { list.Add(Key(0x0D, false)); list.Add(Key(0x0D, true)); continue; }
                 if (c == '\b') { list.Add(Key(0x08, false)); list.Add(Key(0x08, true)); continue; }
+                if (!char.IsSurrogate(c))
+                {
+                    short r = VkKeyScanEx(c, hkl);
+                    if (r != -1)
+                    {
+                        int vk = r & 0xFF, mods = (r >> 8) & 0xFF;
+                        // only plain keys and Shift+key; AltGr/Ctrl combos and dead keys (´ ` ^ on some layouts) go as Unicode
+                        bool dead = (MapVirtualKeyEx((uint)vk, 2, hkl) & 0x80000000) != 0;
+                        if (vk != 0 && vk != 0xFF && (mods & ~1) == 0 && !dead)
+                        {
+                            bool shift = (mods & 1) != 0;
+                            if (caps && vk >= 'A' && vk <= 'Z') shift = !shift; // Caps Lock flips letters
+                            if (shift) list.Add(Key(0x10, false));
+                            list.Add(Key((ushort)vk, false));
+                            list.Add(Key((ushort)vk, true));
+                            if (shift) list.Add(Key(0x10, true));
+                            continue;
+                        }
+                    }
+                }
                 list.Add(new INPUT { type = INPUT_KEYBOARD, U = new InputUnion { ki = new KEYBDINPUT { wScan = c, dwFlags = KEYEVENTF_UNICODE } } });
                 list.Add(new INPUT { type = INPUT_KEYBOARD, U = new InputUnion { ki = new KEYBDINPUT { wScan = c, dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } } });
             }

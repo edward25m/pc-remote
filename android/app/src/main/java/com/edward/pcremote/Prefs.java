@@ -74,6 +74,32 @@ public final class Prefs {
         sp(c).edit().putString("notif_bar", String.join(",", ids)).apply();
     }
 
+    // ---- PotPlayer buttons (shown on the Mouse page only while PotPlayer is open on the PC) ----
+    /** The subtitle-search button next to the media keys: PotPlayer's own shortcut for it. */
+    public static String potSearch(Context c) { return sp(c).getString("pot_search", "s"); }
+    public static boolean potRow(Context c) { return sp(c).getBoolean("pot_row", true); }
+
+    public static JSONArray potDefaults() {
+        JSONArray a = new JSONArray();
+        try {
+            a.put(new JSONObject().put("label", "Subs on/off").put("keys", "alt+h"));
+            a.put(new JSONObject().put("label", "Subs slower").put("keys", "<"));
+            a.put(new JSONObject().put("label", "Subs faster").put("keys", ">"));
+        } catch (Exception ignored) {}
+        return a;
+    }
+
+    /** The subtitle row's buttons: [{label, keys}]. */
+    public static JSONArray potButtons(Context c) {
+        String s = sp(c).getString("pot_buttons", null);
+        if (s == null) return potDefaults();
+        try { return new JSONArray(s); } catch (Exception e) { return potDefaults(); }
+    }
+
+    public static void setPotButtons(Context c, JSONArray a) {
+        sp(c).edit().putString("pot_buttons", a.toString()).apply();
+    }
+
     // ---- custom buttons ----
     public static JSONArray customButtons(Context c) {
         try { return new JSONArray(sp(c).getString("custom_buttons", "[]")); }
