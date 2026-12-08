@@ -52,6 +52,11 @@ final class Turbo {
     private static int users;
     static volatile boolean active;
     private static boolean toldPermission;
+    /** Set while we wait for the PC to join; the PC's "turbo_fail" message ends the wait early. */
+    private static volatile CountDownLatch waiting;
+    private static volatile String failWhy;
+    /** After a failure, don't try again for a while (a batch of files would otherwise retry for each file). */
+    private static long failedAt;
 
     private Turbo() {}
 
@@ -87,6 +92,8 @@ final class Turbo {
             }
             Conn conn = Conn.get();
             if (!conn.isConnected() || !conn.isWifi()) return false;
+            if (System.currentTimeMillis() - failedAt < 90_000) return false;
+            failWhy = null;
             try {
                 String[] ap = startHotspot(app);
                 server = new ServerSocket();
@@ -101,22 +108,38 @@ final class Turbo {
                 dataQ.clear();
 
                 CountDownLatch up = new CountDownLatch(1);
+                waiting = up;
                 ServerSocket srv = server;
                 String k = key;
                 new Thread(() -> acceptLoop(srv, k, up), "turbo-accept").start();
 
                 conn.send(Conn.msg("turbo_join", "ssid", ap[0], "pass", ap[1], "sec", Integer.parseInt(ap[2]), "port", port, "key", key));
-                if (!up.await(60, TimeUnit.SECONDS)) throw new IOException("the PC didn't join the phone's Wi-Fi");
+                boolean joined = up.await(60, TimeUnit.SECONDS);
+                waiting = null;
+                if (failWhy != null) throw new IOException(failWhy);
+                if (!joined || ctl == null) throw new IOException("the laptop didn't join the phone's Wi-Fi (update PC Remote on the laptop, then check its log)");
                 active = true;
                 users++;
                 startPings();
                 return true;
             } catch (Exception e) {
+                waiting = null;
                 android.util.Log.w("PCRemote", "turbo: " + e);
+                failedAt = System.currentTimeMillis();
+                String why = e.getMessage() == null ? e.toString() : e.getMessage();
+                new Handler(Looper.getMainLooper()).post(() ->
+                        Ui.toast(app, "Turbo didn't start: " + why + ". Sending over normal Wi-Fi."));
                 shutdown();
                 return false;
             }
         }
+    }
+
+    /** The PC says it can't join (e.g. Windows Location is off). */
+    static void onFail(String why) {
+        failWhy = why == null || why.isEmpty() ? "the laptop couldn't switch Wi-Fi" : why;
+        CountDownLatch w = waiting;
+        if (w != null) w.countDown();
     }
 
     /** One transfer is done with the link. When none are left, the PC goes back to its Wi-Fi after a short grace. */

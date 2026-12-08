@@ -25,41 +25,93 @@ namespace PCRemote
     static class Turbo
     {
         static int busy;
+        /// The last home Wi-Fi profile we saw (netsh can't tell us on Windows 11 24H2+ when Location is off).
+        static string lastHome;
 
-        public static void Join(Dictionary<string, object> m)
+        public static void Join(Session from, Dictionary<string, object> m)
         {
             if (Interlocked.CompareExchange(ref busy, 1, 0) != 0) return; // already on the phone's hotspot
             new Thread(() =>
             {
-                try { Run(m); }
-                catch (Exception ex) { Program.Log("turbo: " + ex.Message); }
+                try { Run(from, m); }
+                catch (Exception ex) { Program.Log("turbo: " + ex.Message); Fail(from, "the laptop hit an error (" + ex.Message + ")"); }
                 finally { Interlocked.Exchange(ref busy, 0); }
             }) { IsBackground = true, Name = "turbo" }.Start();
         }
 
-        static void Run(Dictionary<string, object> m)
+        /// Tells the phone straight away why Turbo can't start, so it doesn't wait a whole minute for nothing.
+        static void Fail(Session from, string why)
+        {
+            Program.Log("turbo failed: " + why);
+            try { from?.SendSafe(new Dictionary<string, object> { { "t", "turbo_fail" }, { "why", why } }); } catch { }
+        }
+
+        static NetworkInterface WifiAdapter()
+        {
+            NetworkInterface best = null;
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.NetworkInterfaceType != NetworkInterfaceType.Wireless80211) continue;
+                string d = (ni.Description + " " + ni.Name).ToLowerInvariant();
+                if (d.Contains("virtual") || d.Contains("wi-fi direct") || d.Contains("hosted")) continue;
+                if (best == null || (ni.OperationalStatus == OperationalStatus.Up && best.OperationalStatus != OperationalStatus.Up)) best = ni;
+            }
+            return best;
+        }
+
+        static IPAddress Gateway(NetworkInterface ni)
+        {
+            try
+            {
+                var ip = ni.GetIPProperties();
+                return ip.GatewayAddresses.Select(g => g.Address).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !a.Equals(IPAddress.Any))
+                       ?? ip.DhcpServerAddresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
+            }
+            catch { return null; }
+        }
+
+        static bool LocationBlocked(string netshOutput) =>
+            netshOutput.IndexOf("location permission", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            netshOutput.IndexOf("Location services", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        const string LocationHelp =
+            "Windows is blocking Wi-Fi switching. On the laptop open Settings > Privacy & security > Location, turn on Location services and \"Let desktop apps access your location\", then try again";
+
+        static void Run(Session from, Dictionary<string, object> m)
         {
             string ssid = m.S("ssid"), pass = m.S("pass"), key = m.S("key");
             int port = m.I("port"), sec = m.I("sec", 1);
-            if (ssid.Length == 0 || port <= 0 || key.Length == 0) return;
+            if (ssid.Length == 0 || port <= 0 || key.Length == 0) { Fail(from, "the phone sent incomplete details"); return; }
 
-            string iface, prev;
-            CurrentWifi(out iface, out prev);
-            if (iface == null) { Program.Log("turbo: no Wi-Fi adapter"); return; }
+            // The adapter comes from .NET (always works). netsh is only asked which network we're on, which
+            // Windows 11 24H2+ refuses when Location is off; then Windows reconnects to home by itself afterwards.
+            var wifi = WifiAdapter();
+            if (wifi == null) { Fail(from, "the laptop has no Wi-Fi adapter"); return; }
+            string iface = wifi.Name, prev;
+            string ifaceOut = Netsh("wlan show interfaces");
+            CurrentWifi(ifaceOut, iface, out prev);
             if (prev == ssid) prev = null;
-            Program.Log("turbo: joining the phone's hotspot (was on " + (prev ?? "nothing") + ")");
+            if (prev != null) lastHome = prev; else prev = lastHome;
+            IPAddress oldGw = Gateway(wifi);
+            Program.Log("turbo: joining the phone's hotspot on \"" + iface + "\" (was on " + (prev ?? "unknown") + ", gateway " + oldGw + ")");
 
-            bool added = false;
+            bool added = false, left = false;
             try
             {
-                AddProfile(ssid, pass, sec, iface);
+                string addOut = AddProfile(ssid, pass, sec, iface);
+                Program.Log("turbo: add profile: " + addOut.Trim());
+                if (LocationBlocked(addOut)) { Fail(from, LocationHelp); return; }
                 added = true;
-                Netsh("wlan connect name=\"" + ssid + "\" ssid=\"" + ssid + "\" interface=\"" + iface + "\"");
+                string conOut = Netsh("wlan connect name=\"" + ssid + "\" ssid=\"" + ssid + "\" interface=\"" + iface + "\"");
+                Program.Log("turbo: connect: " + conOut.Trim());
+                if (LocationBlocked(conOut)) { Fail(from, LocationHelp); return; }
+                left = true;
 
                 IPAddress local, phone;
-                if (!WaitForLink(ssid, TimeSpan.FromSeconds(40), out local, out phone))
+                if (!WaitForLink(wifi.Id, oldGw, TimeSpan.FromSeconds(40), out local, out phone))
                 {
-                    Program.Log("turbo: couldn't join the phone's hotspot");
+                    // usually still on the home Wi-Fi, so the phone hears this
+                    Fail(from, "the laptop couldn't join the phone's Wi-Fi in time" + (sec == 3 ? " (it may not support WPA3)" : ""));
                     return;
                 }
                 Program.Log("turbo: on the phone's hotspot as " + local + ", phone at " + phone);
@@ -67,15 +119,17 @@ namespace PCRemote
             }
             finally
             {
-                // back to the home Wi-Fi
-                if (prev != null) Netsh("wlan connect name=\"" + prev + "\" interface=\"" + iface + "\"");
-                else Netsh("wlan disconnect interface=\"" + iface + "\"");
                 if (added)
                 {
-                    Thread.Sleep(1500);
+                    // deleting the hotspot's profile also drops it, and Windows rejoins the home Wi-Fi on its own
                     Netsh("wlan delete profile name=\"" + ssid + "\" interface=\"" + iface + "\"");
+                    if (left && prev != null)
+                    {
+                        Thread.Sleep(1000);
+                        Netsh("wlan connect name=\"" + prev + "\" interface=\"" + iface + "\"");
+                    }
                 }
-                Program.Log("turbo: back on " + (prev ?? "nothing"));
+                if (left) Program.Log("turbo: back to " + (prev ?? "the home Wi-Fi"));
             }
         }
 
@@ -195,12 +249,12 @@ namespace PCRemote
             catch (Exception ex) { Program.Log("netsh " + args.Split(' ')[0] + ": " + ex.Message); return ""; }
         }
 
-        /// The Wi-Fi adapter's name and the profile it's connected to now (null if not connected).
-        static void CurrentWifi(out string iface, out string profile)
+        /// The profile the given adapter is connected to, from "netsh wlan show interfaces" (null if unknown).
+        static void CurrentWifi(string output, string iface, out string profile)
         {
-            iface = null; profile = null;
+            profile = null;
             string name = null, state = null, prof = null;
-            foreach (var raw in Netsh("wlan show interfaces").Split('\n'))
+            foreach (var raw in (output + "\nName : \n").Split('\n'))
             {
                 var line = raw.Trim();
                 int i = line.IndexOf(':');
@@ -208,16 +262,16 @@ namespace PCRemote
                 string k = line.Substring(0, i).Trim(), v = line.Substring(i + 1).Trim();
                 if (k == "Name")
                 {
-                    if (name != null && iface == null) { iface = name; if (state == "connected") profile = prof; }
+                    if (name != null && string.Equals(name, iface, StringComparison.OrdinalIgnoreCase) && state == "connected" && !string.IsNullOrEmpty(prof))
+                        profile = prof;
                     name = v; state = null; prof = null;
                 }
                 else if (k == "State") state = v;
                 else if (k == "Profile") prof = v;
             }
-            if (iface == null && name != null) { iface = name; if (state == "connected") profile = prof; }
         }
 
-        static void AddProfile(string ssid, string pass, int sec, string iface)
+        static string AddProfile(string ssid, string pass, int sec, string iface)
         {
             string hex = BitConverter.ToString(Encoding.UTF8.GetBytes(ssid)).Replace("-", "");
             string auth = sec == 0 ? "open" : sec == 3 ? "WPA3SAE" : "WPA2PSK";
@@ -237,32 +291,27 @@ namespace PCRemote
             try
             {
                 File.WriteAllText(file, xml, new UTF8Encoding(false));
-                Netsh("wlan add profile filename=\"" + file + "\" interface=\"" + iface + "\" user=current");
+                return Netsh("wlan add profile filename=\"" + file + "\" interface=\"" + iface + "\" user=current");
             }
             finally { try { File.Delete(file); } catch { } } // it holds the hotspot password
         }
 
-        /// Waits until the Wi-Fi adapter is on the phone's hotspot with an address; returns ours and the phone's.
-        static bool WaitForLink(string ssid, TimeSpan max, out IPAddress local, out IPAddress phone)
+        /// Waits until the Wi-Fi adapter has an address on a new network (the phone's hotspot); returns ours and the phone's.
+        /// Uses .NET only, so it works even when Windows hides Wi-Fi names (Location off).
+        static bool WaitForLink(string adapterId, IPAddress oldGw, TimeSpan max, out IPAddress local, out IPAddress phone)
         {
             local = null; phone = null;
             var until = DateTime.UtcNow + max;
             while (DateTime.UtcNow < until)
             {
                 Thread.Sleep(700);
-                string iface, prof;
-                CurrentWifi(out iface, out prof);
-                if (prof != ssid) continue;
                 foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
                 {
-                    if (ni.NetworkInterfaceType != NetworkInterfaceType.Wireless80211 || ni.OperationalStatus != OperationalStatus.Up) continue;
-                    var ip = ni.GetIPProperties();
-                    var v4 = ip.UnicastAddresses.Select(a => a.Address)
+                    if (ni.Id != adapterId || ni.OperationalStatus != OperationalStatus.Up) continue;
+                    var v4 = ni.GetIPProperties().UnicastAddresses.Select(a => a.Address)
                         .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !a.ToString().StartsWith("169.254."));
-                    if (v4 == null) continue;
-                    var gw = ip.GatewayAddresses.Select(g => g.Address).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !a.Equals(IPAddress.Any))
-                             ?? ip.DhcpServerAddresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
-                    if (gw == null) continue;
+                    var gw = Gateway(ni);
+                    if (v4 == null || gw == null || gw.Equals(oldGw)) continue;
                     local = v4; phone = gw;
                     return true;
                 }

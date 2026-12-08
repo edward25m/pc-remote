@@ -245,7 +245,7 @@ namespace PCRemote
                 case "file_done": FastData.Done(this, m.I("id")); break;
                 case "turbo_join":
                     if (Transport != "wifi") break;
-                    Turbo.Join(m);
+                    Turbo.Join(this, m);
                     break;
                 case "cancel": lock (cancelled) cancelled.Add(m.I("id")); FastData.Cancel(this, m.I("id")); CancelUpload(m.I("id")); break;
                 case "put_start": UploadStart(m); break;

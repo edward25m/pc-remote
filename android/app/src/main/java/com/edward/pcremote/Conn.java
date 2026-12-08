@@ -282,6 +282,7 @@ public final class Conn {
                 break;
             }
             case "pong": return;
+            case "turbo_fail": Turbo.onFail(m.optString("why")); return;
         }
         Transfers.onJson(t, m);
         main.post(() -> { for (Listener l : listeners) l.onMessage(t, m); });
