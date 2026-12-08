@@ -106,6 +106,20 @@ public final class Conn {
     }
     public String pcName() { return pc.optString("name", "PC"); }
 
+    /** Opens an extra connection to the PC (same Wi-Fi / hotspot link) for fast file transfers. */
+    public Socket openExtra(int port) throws IOException {
+        Closeable cur = socket;
+        java.net.InetAddress addr = cur instanceof Socket ? ((Socket) cur).getInetAddress() : null;
+        if (addr == null) addr = java.net.InetAddress.getByName(pc.optString("ip"));
+        Socket s = new Socket();
+        if ("wifi".equals(transport)) Net.bind(app, s);
+        s.setReceiveBufferSize(2 * 1024 * 1024);
+        s.setSendBufferSize(2 * 1024 * 1024);
+        s.connect(new InetSocketAddress(addr, port), 5000);
+        s.setSoTimeout(30000);
+        return s;
+    }
+
     private void setState(int s) {
         state = s;
         main.post(() -> { for (Listener l : listeners) l.onState(s); });

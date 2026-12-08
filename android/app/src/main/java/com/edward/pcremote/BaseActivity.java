@@ -7,6 +7,7 @@ import android.content.Context;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
+import android.widget.LinearLayout;
 
 import org.json.JSONObject;
 
@@ -28,6 +29,26 @@ public abstract class BaseActivity extends Activity implements Conn.Listener {
         conn = Conn.get();
         conn.init(this);
         Transfers.init(this);
+    }
+
+    private TransferBar transferBar;
+
+    /** Every screen gets the slim file-transfer strip on top (hidden unless a file is moving). */
+    @Override public void setContentView(View v) {
+        if (keepTheme) { super.setContentView(v); return; }
+        if (transferBar != null) transferBar.detach(); // screen rebuilt
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        transferBar = new TransferBar(this);
+        wrap.addView(transferBar, new LinearLayout.LayoutParams(-1, -2));
+        wrap.addView(v, new LinearLayout.LayoutParams(-1, 0, 1));
+        super.setContentView(wrap);
+        transferBar.attach();
+    }
+
+    @Override protected void onDestroy() {
+        if (transferBar != null) transferBar.detach();
+        super.onDestroy();
     }
 
     @Override protected void onResume() {

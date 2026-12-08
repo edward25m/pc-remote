@@ -84,6 +84,7 @@ namespace PCRemote
             StartThread(DiscoveryLoop, "udp");
             StartThread(BluetoothLoop, "bt");
             StartThread(MediaHttp.Loop, "http");
+            StartThread(FastData.Loop, "fast");
             StartThread(AnnounceLoop, "announce");
             PotPlayer.Start();
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += (s, e) => announceBurst = 20;

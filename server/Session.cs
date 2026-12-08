@@ -61,6 +61,7 @@ namespace PCRemote
             screenOn = false;
             try { frameRequests.Release(); } catch { }
             try { close(); } catch { }
+            FastData.CancelAll(this);
             lock (uploads)
             {
                 foreach (var kv in uploads)
@@ -240,10 +241,11 @@ namespace PCRemote
 
                 // ---- files ----
                 case "ls": List(m.S("path")); break;
-                case "get": Download(m.S("path"), m.I("id")); break;
-                case "cancel": lock (cancelled) cancelled.Add(m.I("id")); CancelUpload(m.I("id")); break;
+                case "get": Download(m.S("path"), m.I("id"), m.B("fast")); break;
+                case "file_done": FastData.Done(this, m.I("id")); break;
+                case "cancel": lock (cancelled) cancelled.Add(m.I("id")); FastData.Cancel(this, m.I("id")); CancelUpload(m.I("id")); break;
                 case "put_start": UploadStart(m); break;
-                case "put_end": UploadEnd(m.I("id")); break;
+                case "put_end": UploadEnd(m.I("id"), m.L("len", -1)); break;
                 case "del": FileOp("del", m, () => { foreach (var p in Paths(m)) Delete(p); }); break;
                 case "ren": FileOp("ren", m, () => Rename(m.S("path"), m.S("name"))); break;
                 case "mv": FileOp("mv", m, () => { foreach (var p in Paths(m)) MoveOrCopy(p, m.S("dest"), true); }); break;
@@ -491,8 +493,21 @@ namespace PCRemote
             }
         }
 
-        void Download(string path, int id)
+        void Download(string path, int id, bool fast)
         {
+            if (fast && Transport == "wifi")
+            {
+                // Fast way: the phone fetches the file over several extra connections (see FastData).
+                try
+                {
+                    long size = new FileInfo(path).Length;
+                    var job = FastData.Add(this, id, path, size, false);
+                    SendSafe(M("file_start", "id", id, "name", Path.GetFileName(path), "size", size,
+                        "tok", job.Token, "dport", FastData.Port, "parts", FastData.Parts, "block", FastData.Block));
+                }
+                catch (Exception ex) { SendSafe(M("file_error", "id", id, "err", ex.Message)); }
+                return;
+            }
             new Thread(() =>
             {
                 try
@@ -524,11 +539,20 @@ namespace PCRemote
             string path = Unique(dir, name);
             var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 256 * 1024);
             lock (uploads) { uploads[id] = fs; uploadPaths[id] = path; }
+            long size = m.L("size", -1);
+            if (m.B("fast") && Transport == "wifi" && size > 0)
+            {
+                try { fs.SetLength(size); } catch { } // reserve the space up front: blocks can arrive in any order
+                var job = FastData.Add(this, id, path, size, true, fs);
+                SendSafe(M("put_ready", "id", id, "path", path, "tok", job.Token, "dport", FastData.Port, "parts", FastData.Parts, "block", FastData.Block));
+                return;
+            }
             SendSafe(M("put_ready", "id", id, "path", path));
         }
 
-        void UploadEnd(int id)
+        void UploadEnd(int id, long len)
         {
+            FastData.Done(this, id);
             FileStream fs; string path;
             lock (uploads)
             {
@@ -536,6 +560,8 @@ namespace PCRemote
                 uploadPaths.TryGetValue(id, out path);
                 uploads.Remove(id); uploadPaths.Remove(id);
             }
+            // fast uploads reserve the expected size first; trim it if the file turned out shorter
+            if (fs != null && len >= 0) { try { if (fs.Length != len) fs.SetLength(len); } catch { } }
             fs?.Dispose();
             SendSafe(M("put_done", "id", id, "path", path ?? ""));
             if (path != null) Program.Tray.Notify("File received", Path.GetFileName(path) + " was saved to " + Path.GetDirectoryName(path));
