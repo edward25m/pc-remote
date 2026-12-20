@@ -41,60 +41,91 @@ namespace PCRemote
 
         static readonly object lk = new object();
         static NamedPipeClientStream pipe;
-        static BinaryReader rd;
-        static BinaryWriter wr;
+        static volatile bool connected;
         static DateTime nextTry = DateTime.MinValue;
 
-        public static bool Connected { get { lock (lk) return pipe != null && pipe.IsConnected; } }
+        public static bool Connected => connected;
 
         static void Close()
         {
+            connected = false;
             try { pipe?.Dispose(); } catch { }
-            pipe = null; rd = null; wr = null;
+            pipe = null;
+        }
+
+        static void Fail(string why)
+        {
+            Program.Log("uac helper: " + why + ", using normal input for now");
+            Close();
+            nextTry = DateTime.UtcNow.AddSeconds(3);
+        }
+
+        /// Every read/write has a time limit, so a stuck helper can never freeze PC Remote.
+        static byte[] Exchange(byte cmd, byte[] payload, int ms)
+        {
+            var sw = Stopwatch.StartNew();
+            var msg = new byte[5 + payload.Length];
+            msg[0] = cmd;
+            Array.Copy(BitConverter.GetBytes(payload.Length), 0, msg, 1, 4);
+            Array.Copy(payload, 0, msg, 5, payload.Length);
+            var wt = pipe.WriteAsync(msg, 0, msg.Length);
+            if (!wt.Wait(ms)) throw new TimeoutException("write");
+            int len = BitConverter.ToInt32(ReadExact(4, ms, sw), 0);
+            if (len < 0 || len > 64 * 1024 * 1024) throw new IOException("bad reply");
+            return ReadExact(len, ms, sw);
+        }
+
+        static byte[] ReadExact(int n, int ms, Stopwatch sw)
+        {
+            var b = new byte[n];
+            int off = 0;
+            while (off < n)
+            {
+                int left = ms - (int)sw.ElapsedMilliseconds;
+                var t = pipe.ReadAsync(b, off, n - off);
+                if (left <= 0 || !t.Wait(left)) throw new TimeoutException("no answer in " + ms + " ms");
+                if (t.Result == 0) throw new IOException("helper closed the connection");
+                off += t.Result;
+            }
+            return b;
         }
 
         static bool Ensure()
         {
-            if (pipe != null && pipe.IsConnected) return true;
+            if (pipe != null && pipe.IsConnected && connected) return true;
             Close();
             if (IsHelperProcess || DateTime.UtcNow < nextTry) return false;
             nextTry = DateTime.UtcNow.AddSeconds(3);
             try
             {
-                var p = new NamedPipeClientStream(".", PipeName, UserRights, PipeOptions.None,
+                pipe = new NamedPipeClientStream(".", PipeName, UserRights, PipeOptions.Asynchronous,
                     TokenImpersonationLevel.Identification, HandleInheritability.None);
-                p.Connect(150);
-                pipe = p; rd = new BinaryReader(p); wr = new BinaryWriter(p);
-                wr.Write(CmdHello); wr.Write(0); wr.Flush();
-                int len = rd.ReadInt32();
-                var v = rd.ReadBytes(len);
+                pipe.Connect(150);
+                var v = Exchange(CmdHello, new byte[0], 1000);
+                connected = true;
                 Program.Log("uac helper connected (protocol " + (v.Length >= 4 ? BitConverter.ToInt32(v, 0) : 0) + ")");
                 return true;
             }
             catch { Close(); return false; }
         }
 
-        static byte[] Call(byte cmd, byte[] payload)
+        static byte[] Call(byte cmd, byte[] payload, int ms)
         {
-            lock (lk)
+            if (!Monitor.TryEnter(lk, ms)) return null;
+            try
             {
                 if (!Ensure()) return null;
-                try
-                {
-                    wr.Write(cmd); wr.Write(payload.Length); wr.Write(payload); wr.Flush();
-                    int len = rd.ReadInt32();
-                    if (len < 0 || len > 64 * 1024 * 1024) throw new IOException("bad reply");
-                    return rd.ReadBytes(len);
-                }
-                catch { Close(); return null; }
+                try { return Exchange(cmd, payload, ms); }
+                catch (Exception ex) { Fail("command " + cmd + " failed (" + ex.Message + ")"); return null; }
             }
+            finally { Monitor.Exit(lk); }
         }
 
         /// Sends packed INPUT structs through the helper. False = helper not available, send locally.
         public static bool SendInput(byte[] packed)
         {
             if (IsHelperProcess) return false;
-            var r = Call(CmdInput, packed);
+            var r = Call(CmdInput, packed, 1000);
             return r != null && r.Length > 0 && r[0] == 1;
         }
 
@@ -106,7 +137,7 @@ namespace PCRemote
         {
             if (IsHelperProcess) return false;
             if ((DateTime.UtcNow - statusAt).TotalMilliseconds < 400) return statusSecure;
-            var r = Call(CmdStatus, new byte[0]);
+            var r = Call(CmdStatus, new byte[0], 1000);
             statusSecure = r != null && r.Length > 0 && r[0] == 1;
             statusAt = DateTime.UtcNow;
             return statusSecure;
@@ -119,7 +150,7 @@ namespace PCRemote
             var pl = new byte[8];
             Array.Copy(BitConverter.GetBytes(maxWidth), 0, pl, 0, 4);
             Array.Copy(BitConverter.GetBytes(quality), 0, pl, 4, 4);
-            var r = Call(CmdGrab, pl);
+            var r = Call(CmdGrab, pl, 3000);
             if (r == null || r.Length <= 8) return null;
             screenW = BitConverter.ToInt32(r, 0);
             screenH = BitConverter.ToInt32(r, 4);
@@ -134,12 +165,31 @@ namespace PCRemote
         {
             IsHelperProcess = true;
             if (!WindowsIdentity.GetCurrent().IsSystem) return; // only ever runs when started by the service
+            Program.LogDir = HelperLogDir;
             Program.Log("uac helper started in session " + Process.GetCurrentProcess().SessionId);
-            for (int i = 0; i < 3; i++) new Thread(ServeLoop) { IsBackground = true }.Start();
-            Thread.Sleep(Timeout.Infinite);
+            for (int i = 0; i < Slots; i++) { int slot = i; new Thread(() => ServeLoop(slot)) { IsBackground = true }.Start(); }
+            // Watchdog: if any request takes too long, quit; the service starts a fresh helper within 2 seconds.
+            while (true)
+            {
+                Thread.Sleep(1000);
+                for (int i = 0; i < Slots; i++)
+                {
+                    long since = Interlocked.Read(ref busySince[i]);
+                    if (since != 0 && (DateTime.UtcNow.Ticks - since) > TimeSpan.TicksPerSecond * 5)
+                    {
+                        Program.Log("uac helper stuck on command " + busyCmd[i] + " for 5 s; restarting");
+                        Environment.Exit(1);
+                    }
+                }
+            }
         }
 
-        static void ServeLoop()
+        public static string HelperLogDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PCRemote");
+        const int Slots = 3;
+        static readonly long[] busySince = new long[Slots];
+        static readonly int[] busyCmd = new int[Slots];
+
+        static void ServeLoop(int slot)
         {
             while (true)
             {
@@ -149,10 +199,10 @@ namespace PCRemote
                     var sec = new PipeSecurity();
                     sec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
                     sec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.InteractiveSid, null), UserRights, AccessControlType.Allow));
-                    p = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 3, PipeTransmissionMode.Byte, PipeOptions.None, 65536, 65536, sec);
+                    p = new NamedPipeServerStream(PipeName, PipeDirection.InOut, Slots, PipeTransmissionMode.Byte, PipeOptions.None, 65536, 65536, sec);
                     p.WaitForConnection();
                     if (!ClientAllowed(p)) continue;
-                    Serve(p);
+                    Serve(p, slot);
                 }
                 catch (Exception ex) { Program.Log("uac helper: " + ex.Message); Thread.Sleep(500); }
                 finally { try { p?.Dispose(); } catch { } }
@@ -182,7 +232,7 @@ namespace PCRemote
             catch { return false; }
         }
 
-        static void Serve(NamedPipeServerStream p)
+        static void Serve(NamedPipeServerStream p, int slot)
         {
             var r = new BinaryReader(p);
             var w = new BinaryWriter(p);
@@ -194,6 +244,8 @@ namespace PCRemote
                     int len = r.ReadInt32();
                     if (len < 0 || len > 1024 * 1024) return;
                     byte[] payload = r.ReadBytes(len);
+                    busyCmd[slot] = cmd;
+                    Interlocked.Exchange(ref busySince[slot], DateTime.UtcNow.Ticks);
                     byte[] reply;
                     switch (cmd)
                     {
@@ -225,6 +277,7 @@ namespace PCRemote
                         default:
                             return;
                     }
+                    Interlocked.Exchange(ref busySince[slot], 0);
                     w.Write(reply.Length); w.Write(reply); w.Flush();
                 }
             }
@@ -298,6 +351,7 @@ namespace PCRemote
 
             protected override void OnStart(string[] args)
             {
+                Program.LogDir = HelperLogDir;
                 loop = new Thread(Loop) { IsBackground = true };
                 loop.Start();
             }

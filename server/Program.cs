@@ -105,12 +105,16 @@ namespace PCRemote
                 return s != null ? new Icon(s) : SystemIcons.Application;
         }
 
+        /// The UAC helper (SYSTEM) logs to C:\ProgramData\PCRemote instead, where it can be read.
+        public static string LogDir;
+
         public static void Log(string msg)
         {
             try
             {
-                Directory.CreateDirectory(Config.Dir);
-                string path = Path.Combine(Config.Dir, "log.txt");
+                string dir = LogDir ?? Config.Dir;
+                Directory.CreateDirectory(dir);
+                string path = Path.Combine(dir, "log.txt");
                 var fi = new FileInfo(path);
                 if (fi.Exists && fi.Length > 512 * 1024) fi.Delete();
                 File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + msg + Environment.NewLine);
