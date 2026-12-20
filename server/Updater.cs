@@ -10,7 +10,9 @@ namespace PCRemote
 {
     static class Updater
     {
-        sealed class Release { public string Version; public string Url; public long Size; }
+        public sealed class Release { public string Version; public string Url; public long Size; }
+
+        public static Release LatestRelease() => Latest();
 
         static Release Latest()
         {

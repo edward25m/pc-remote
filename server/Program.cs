@@ -22,6 +22,7 @@ namespace PCRemote
         [STAThread]
         static void Main(string[] args)
         {
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             // The UAC helper: the Windows service (SYSTEM) and the helper copy it starts in the user's session
             if (Array.IndexOf(args, "--service") >= 0) { System.ServiceProcess.ServiceBase.Run(new UacHelper.Service()); return; }
             if (Array.IndexOf(args, "--uachelper") >= 0) { UacHelper.RunHelper(); return; }

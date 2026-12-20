@@ -22,7 +22,7 @@ namespace PCRemote
     {
         public const string ServiceName = "PCRemoteHelper";
         /// Bump when the helper's protocol or behaviour changes: PC Remote then reinstalls the service (one Windows prompt).
-        public const int ProtocolVersion = 2;
+        public const int ProtocolVersion = 3;
         const string PipeName = "PCRemoteUacHelper_v1";
 
         public static string ServiceDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PC Remote");
@@ -35,7 +35,7 @@ namespace PCRemote
         const PipeAccessRights UserRights = PipeAccessRights.ReadData | PipeAccessRights.WriteData |
                                             PipeAccessRights.ReadAttributes | PipeAccessRights.Synchronize;
 
-        const byte CmdHello = 0, CmdInput = 1, CmdGrab = 2, CmdStatus = 3;
+        const byte CmdHello = 0, CmdInput = 1, CmdGrab = 2, CmdStatus = 3, CmdUpdate = 4;
 
         // ============================ client side (normal PC Remote) ============================
 
@@ -103,7 +103,15 @@ namespace PCRemote
                 pipe.Connect(150);
                 var v = Exchange(CmdHello, new byte[0], 1000);
                 connected = true;
-                Program.Log("uac helper connected (protocol " + (v.Length >= 4 ? BitConverter.ToInt32(v, 0) : 0) + ")");
+                int proto = v.Length >= 4 ? BitConverter.ToInt32(v, 0) : 0;
+                string hv = v.Length > 4 ? Encoding.UTF8.GetString(v, 4, v.Length - 4) : "?";
+                Program.Log("uac helper connected (protocol " + proto + ", version " + hv + ")");
+                // The helper in Program Files is older than this PC Remote: ask it to update itself (no Windows prompt)
+                if (proto >= 3 && System.Version.TryParse(hv, out var a) && System.Version.TryParse(Program.Version, out var b) && a < b)
+                {
+                    Program.Log("uac helper: asking it to update itself to " + Program.Version);
+                    try { Exchange(CmdUpdate, new byte[0], 1000); } catch { }
+                }
                 return true;
             }
             catch { Close(); return false; }
@@ -236,51 +244,134 @@ namespace PCRemote
         {
             var r = new BinaryReader(p);
             var w = new BinaryWriter(p);
-            using (var cap = new ScreenCapture())
+            while (p.IsConnected)
             {
-                while (p.IsConnected)
+                byte cmd = r.ReadByte();
+                int len = r.ReadInt32();
+                if (len < 0 || len > 1024 * 1024) return;
+                byte[] payload = r.ReadBytes(len);
+                busyCmd[slot] = cmd;
+                Interlocked.Exchange(ref busySince[slot], DateTime.UtcNow.Ticks);
+                byte[] reply;
+                switch (cmd)
                 {
-                    byte cmd = r.ReadByte();
-                    int len = r.ReadInt32();
-                    if (len < 0 || len > 1024 * 1024) return;
-                    byte[] payload = r.ReadBytes(len);
-                    busyCmd[slot] = cmd;
-                    Interlocked.Exchange(ref busySince[slot], DateTime.UtcNow.Ticks);
-                    byte[] reply;
-                    switch (cmd)
-                    {
-                        case CmdHello:
-                            reply = BitConverter.GetBytes(ProtocolVersion);
+                    case CmdHello:
+                        {
+                            var v = Encoding.UTF8.GetBytes(Program.Version);
+                            reply = new byte[4 + v.Length];
+                            Array.Copy(BitConverter.GetBytes(ProtocolVersion), 0, reply, 0, 4);
+                            Array.Copy(v, 0, reply, 4, v.Length);
                             break;
-                        case CmdInput:
-                            reply = new byte[] { (byte)(Allowed(AttachInputDesktop()) && Input.SendPacked(payload) ? 1 : 0) };
+                        }
+                    case CmdInput:
+                        {
+                            string d = InputDesktopName();
+                            reply = new byte[] { (byte)(Allowed(d) && WorkerFor(d).Run(() => Input.SendPacked(payload), false) ? 1 : 0) };
                             break;
-                        case CmdStatus:
+                        }
+                    case CmdStatus:
+                        {
+                            string d = InputDesktopName();
+                            reply = new byte[] { (byte)(d != null && !d.Equals("Default", StringComparison.OrdinalIgnoreCase) && UacShowing() ? 1 : 0) };
+                            break;
+                        }
+                    case CmdGrab:
+                        {
+                            reply = new byte[0];
+                            string d = InputDesktopName();
+                            if (payload.Length >= 8 && Allowed(d))
                             {
-                                string d = AttachInputDesktop();
-                                reply = new byte[] { (byte)(d != null && !d.Equals("Default", StringComparison.OrdinalIgnoreCase) && UacShowing() ? 1 : 0) };
-                                break;
-                            }
-                        case CmdGrab:
-                            {
-                                reply = new byte[0];
-                                if (payload.Length >= 8 && Allowed(AttachInputDesktop()))
+                                int mw = BitConverter.ToInt32(payload, 0), q = BitConverter.ToInt32(payload, 4);
+                                reply = WorkerFor(d).Run(wk =>
                                 {
-                                    var jpg = cap.Grab(BitConverter.ToInt32(payload, 0), BitConverter.ToInt32(payload, 4));
-                                    reply = new byte[8 + jpg.Length];
-                                    Array.Copy(BitConverter.GetBytes(cap.ScreenW), 0, reply, 0, 4);
-                                    Array.Copy(BitConverter.GetBytes(cap.ScreenH), 0, reply, 4, 4);
-                                    Array.Copy(jpg, 0, reply, 8, jpg.Length);
-                                }
-                                break;
+                                    if (wk.Cap == null) wk.Cap = new ScreenCapture();
+                                    var jpg = wk.Cap.Grab(mw, q);
+                                    var o = new byte[8 + jpg.Length];
+                                    Array.Copy(BitConverter.GetBytes(wk.Cap.ScreenW), 0, o, 0, 4);
+                                    Array.Copy(BitConverter.GetBytes(wk.Cap.ScreenH), 0, o, 4, 4);
+                                    Array.Copy(jpg, 0, o, 8, jpg.Length);
+                                    return o;
+                                }, new byte[0]);
                             }
-                        default:
-                            return;
-                    }
-                    Interlocked.Exchange(ref busySince[slot], 0);
-                    w.Write(reply.Length); w.Write(reply); w.Flush();
+                            break;
+                        }
+                    case CmdUpdate:
+                        new Thread(SelfUpdate) { IsBackground = true }.Start();
+                        reply = new byte[] { 1 };
+                        break;
+                    default:
+                        return;
                 }
+                Interlocked.Exchange(ref busySince[slot], 0);
+                w.Write(reply.Length); w.Write(reply); w.Flush();
             }
+        }
+
+        /// A thread that lives on one desktop (normal or dimmed UAC) for good. Windows makes it hard to move a
+        /// thread between desktops, so when the desktop in front changes we just start a fresh worker for it.
+        sealed class DeskWorker
+        {
+            public readonly string Name;
+            public bool Ok;
+            public ScreenCapture Cap;
+            readonly System.Collections.Concurrent.BlockingCollection<Action> q = new System.Collections.Concurrent.BlockingCollection<Action>();
+
+            public DeskWorker(string name)
+            {
+                Name = name;
+                var ready = new ManualResetEventSlim();
+                new Thread(() =>
+                {
+                    IntPtr d = OpenDesktop(name, 0, false, 0x10000000 /*GENERIC_ALL*/);
+                    Ok = d != IntPtr.Zero && SetThreadDesktop(d);
+                    int err = Marshal.GetLastWin32Error();
+                    Program.Log("uac helper: desktop " + name + (Ok ? " ready" : " NOT usable (error " + err + ")"));
+                    ready.Set();
+                    try { foreach (var a in q.GetConsumingEnumerable()) { try { a(); } catch (Exception ex) { Program.Log("uac helper worker: " + ex.Message); } } }
+                    catch { }
+                    try { Cap?.Dispose(); } catch { }
+                    if (d != IntPtr.Zero) CloseDesktop(d);
+                }) { IsBackground = true }.Start();
+                ready.Wait(2000);
+            }
+
+            public T Run<T>(Func<T> f, T fallback) => Run(_ => f(), fallback);
+
+            public T Run<T>(Func<DeskWorker, T> f, T fallback)
+            {
+                if (!Ok) return fallback;
+                T res = fallback;
+                var done = new ManualResetEventSlim();
+                try { q.Add(() => { res = f(this); done.Set(); }); } catch { return fallback; }
+                return done.Wait(4000) ? res : fallback;
+            }
+
+            public void Stop() { try { q.CompleteAdding(); } catch { } }
+        }
+
+        static DeskWorker worker;
+        static readonly object workerLk = new object();
+
+        static DeskWorker WorkerFor(string name)
+        {
+            lock (workerLk)
+            {
+                if (worker == null || !worker.Ok || !string.Equals(worker.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    worker?.Stop();
+                    worker = new DeskWorker(name);
+                }
+                return worker;
+            }
+        }
+
+        /// Name of the desktop that has the keyboard right now: "Default" normally, "Winlogon" for a dimmed UAC prompt.
+        static string InputDesktopName()
+        {
+            IntPtr d = OpenInputDesktop(0, false, 0x0001 /*DESKTOP_READOBJECTS*/);
+            if (d == IntPtr.Zero) return null;
+            try { return DesktopName(d); }
+            finally { CloseDesktop(d); }
         }
 
         /// The normal desktop is always fine. The dimmed "secure" desktop only while a UAC prompt is on it,
@@ -314,28 +405,51 @@ namespace PCRemote
             }
         }
 
-        [ThreadStatic] static IntPtr threadDesk;
-
-        /// Moves this thread onto whichever desktop has the keyboard right now (normal or dimmed UAC). Returns its name.
-        static string AttachInputDesktop()
-        {
-            IntPtr d = OpenInputDesktop(0, false, 0x10000000 /*GENERIC_ALL*/);
-            if (d == IntPtr.Zero) return null;
-            string name = DesktopName(d);
-            if (SetThreadDesktop(d))
-            {
-                if (threadDesk != IntPtr.Zero) CloseDesktop(threadDesk);
-                threadDesk = d;
-            }
-            else CloseDesktop(d);
-            return name;
-        }
-
         static string DesktopName(IntPtr d)
         {
             var buf = new byte[256];
             if (!GetUserObjectInformation(d, 2 /*UOI_NAME*/, buf, buf.Length, out int needed)) return "";
             return Encoding.Unicode.GetString(buf, 0, Math.Max(0, Math.Min(needed, buf.Length) - 2));
+        }
+
+        static int updating;
+
+        /// Run as SYSTEM (by the service or the helper): if GitHub has a newer PC Remote, put it in Program Files
+        /// and restart the service with it. Downloads only from this app's own GitHub releases, over HTTPS.
+        static void SelfUpdate()
+        {
+            if (Interlocked.Exchange(ref updating, 1) == 1) return;
+            try
+            {
+                var r = Updater.LatestRelease();
+                if (r == null || r.Url == null || !r.Url.StartsWith("https://github.com/" + Program.RepoOwner + "/" + Program.RepoName + "/", StringComparison.OrdinalIgnoreCase)) return;
+                if (!System.Version.TryParse(r.Version, out var nv) || !System.Version.TryParse(Program.Version, out var me) || nv <= me) return;
+                string dir = ServiceDir, newExe = Path.Combine(dir, "PCRemote_new.exe"), cmd = Path.Combine(dir, "update.cmd");
+                Program.Log("helper self-update: " + Program.Version + " -> " + r.Version);
+                using (var wc = new System.Net.WebClient())
+                {
+                    wc.Headers[System.Net.HttpRequestHeader.UserAgent] = "PCRemote/" + Program.Version;
+                    wc.DownloadFile(r.Url, newExe);
+                }
+                if (AssemblyName.GetAssemblyName(newExe).Name != "PCRemote") throw new Exception("downloaded file isn't PC Remote");
+                File.WriteAllText(cmd,
+                    "@echo off\r\n" +
+                    "ping 127.0.0.1 -n 2 >nul\r\n" +
+                    "sc stop " + ServiceName + " >nul 2>&1\r\n" +
+                    "set n=0\r\n" +
+                    ":copy\r\n" +
+                    "copy /y \"" + newExe + "\" \"" + ServiceExe + "\" >nul 2>&1\r\n" +
+                    "if not errorlevel 1 goto copied\r\n" +
+                    "set /a n+=1\r\n" +
+                    "ping 127.0.0.1 -n 2 >nul\r\n" +
+                    "if %n% lss 30 goto copy\r\n" +
+                    ":copied\r\n" +
+                    "sc start " + ServiceName + " >nul 2>&1\r\n" +
+                    "del \"" + newExe + "\" >nul 2>&1\r\n");
+                Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + cmd + "\"") { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = dir });
+            }
+            catch (Exception ex) { Program.Log("helper self-update: " + ex.Message); }
+            finally { Interlocked.Exchange(ref updating, 0); }
         }
 
         // ============================ the Windows service (SYSTEM, session 0) ============================
@@ -352,6 +466,13 @@ namespace PCRemote
             protected override void OnStart(string[] args)
             {
                 Program.LogDir = HelperLogDir;
+                try
+                {
+                    using (var k = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(@"SOFTWARE\PCRemote"))
+                        k.SetValue("HelperVersion", ProtocolVersion, Microsoft.Win32.RegistryValueKind.DWord);
+                }
+                catch (Exception ex) { Program.Log("service: registry " + ex.Message); }
+                Program.Log("service " + Program.Version + " started");
                 loop = new Thread(Loop) { IsBackground = true };
                 loop.Start();
             }
@@ -362,6 +483,7 @@ namespace PCRemote
             void Loop()
             {
                 DateTime lastErr = DateTime.MinValue;
+                DateTime nextUpdate = DateTime.UtcNow.AddMinutes(2);
                 while (!stopping)
                 {
                     try
@@ -378,6 +500,11 @@ namespace PCRemote
                     catch (Exception ex)
                     {
                         if ((DateTime.UtcNow - lastErr).TotalMinutes > 5) { Program.Log("service: " + ex.Message); lastErr = DateTime.UtcNow; }
+                    }
+                    if (DateTime.UtcNow > nextUpdate)
+                    {
+                        nextUpdate = DateTime.UtcNow.AddHours(6);
+                        new Thread(SelfUpdate) { IsBackground = true }.Start();
                     }
                     for (int i = 0; i < 20 && !stopping; i++) Thread.Sleep(100);
                 }
@@ -445,6 +572,8 @@ namespace PCRemote
             uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
         [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
         [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr d);
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "OpenDesktopW")]
+        static extern IntPtr OpenDesktop(string name, uint flags, bool inherit, uint access);
         [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr d);
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool GetUserObjectInformation(IntPtr obj, int index, byte[] info, int len, out int needed);

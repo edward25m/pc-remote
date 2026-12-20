@@ -55,7 +55,8 @@ namespace PCRemote
             Server.Start();
 
             // Offer the UAC helper once; offer again only when an installed (or old admin-mode) setup needs updating
-            if (!Admin.UpToDate())
+            // A helper from 1.0.26 on updates itself from GitHub, so only older ones need the Windows prompt
+            if (!Admin.UpToDate() && Admin.InstalledVersion() < 3)
             {
                 bool upgrade = Admin.IsInstalled() || Admin.OldTaskExists();
                 if (upgrade || !Config.Data.HelperAsked)
