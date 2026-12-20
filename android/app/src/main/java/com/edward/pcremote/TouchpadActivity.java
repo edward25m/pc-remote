@@ -1,9 +1,12 @@
 package com.edward.pcremote;
 
 import android.annotation.SuppressLint;
+import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -15,72 +18,120 @@ import org.json.JSONObject;
 import java.util.List;
 
 /**
- * Full-screen touchpad.
- *  Top bar: back · "Mouse" · the laptop's Bluetooth speaker (tap to connect / disconnect).
- *  Two short rows: media keys and (while PotPlayer is open) the subtitle buttons, with the arrow keys
- *  on the right and PotPlayer's subtitle search (CC) above the → key.
- *  Touchpad: tap = click · 2-finger tap = right-click · 3-finger tap = middle-click · 2 fingers = scroll ·
- *  hold = pick up (drag), tap again = drop.
- *  Shortcut strip, the number pad (with F1–F12) when open, and the bottom buttons [number pad] [keyboard].
+ * Full-screen touchpad, for the laptop or (with the ⇄ switch in the top bar) the TV.
+ *  Top bar: back · title · ⇄ TV / ⇄ PC · Bluetooth (laptop speaker, or the TV's Bluetooth steps on the TV side).
+ *  Two short rows with the arrow keys on the right:
+ *    laptop: media keys / PotPlayer subtitle buttons; top-right ⌘ opens the shortcut strip (subtitle search there while PotPlayer is open)
+ *    TV:     play, volume… / Back, Home, Menu, TV cursor; top-right OK
+ *  Touchpad, the shortcut strip (folded away), the number pad when open, and the bottom buttons [number pad] [keyboard].
  * While the keyboard is open, everything except the touchpad steps aside so the pad stays big.
  */
-public class TouchpadActivity extends BaseActivity {
-    /** Height of the two short rows at the top (media / subtitles + arrows) and the gap between them, in dp. */
+public class TouchpadActivity extends BaseActivity implements TvConn.Listener {
+    /** Height of the two short rows at the top and the gap between them, in dp. */
     private static final int ROW = 38, GAP = 6, ARROW_W = 46;
 
     private KeyboardBar kb;
-    private LinearLayout top, quick, media, subs, numpad, bottom;
-    private IconKey numBtn, ccBtn;
+    private LinearLayout top, quick, media, subs, tvMedia, tvRow, numpad, tvNumpad, bottom, tvBtView;
+    private IconKey numBtn, kbBtn, ccBtn, cmdBtn, okBtn, cursorBtn;
     private FrameLayout pad;
     private View bar;
+    private TextView title, modeBtn, padHint;
 
     private PadTouch touch;
+    private TvPad tvPad;
+    private TvConn tv;
     private BtWidget bt;
-    private boolean typing, potOpen;
+    private boolean typing, potOpen, tvMode;
 
     @SuppressLint("ClickableViewAccessibility")
     @Override protected void onCreate(Bundle b) {
+        tvMode = getIntent().getBooleanExtra("tv", false); // opens on the laptop unless asked for the TV
+        needsConnection = !tvMode;
         super.onCreate(b);
+        tv = TvConn.get();
+        tv.init(this);
         LinearLayout c = Ui.screen(this, "Mouse", false);
         c.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
         LinearLayout root = (LinearLayout) c.getParent();
         LinearLayout topBar = Ui.bar(this);
         bar = topBar;
+        title = (TextView) topBar.getChildAt(1);
         kb = new KeyboardBar(this);
         root.addView(kb.inputView, 1, Ui.lp(-1, -2)); // what you type shows at the top
 
-        // the laptop's Bluetooth speaker, on the right of the title bar (hidden if none are paired)
+        // ⇄ switch: shows where you'd go (TV while on the laptop, PC while on the TV)
+        modeBtn = Ui.text(this, "", 14, Ui.TEXT);
+        modeBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        modeBtn.setGravity(Gravity.CENTER);
+        modeBtn.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+        Ui.setBg(modeBtn, Ui.CARD2, 20);
+        modeBtn.setOnClickListener(v -> { Ui.haptic(v); setMode(!tvMode); });
+        LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-2, Ui.dp(this, 40));
+        ml.setMarginEnd(Ui.dp(this, 6));
+        topBar.addView(modeBtn, ml);
+
+        // the laptop's Bluetooth speaker (hidden if none are paired)
         bt = new BtWidget(this);
         LinearLayout.LayoutParams btl = new LinearLayout.LayoutParams(-2, Ui.dp(this, 40));
         btl.setMarginEnd(Ui.dp(this, 4));
         topBar.addView(bt.view, btl);
 
+        // the TV's Bluetooth: replays your recorded steps (Settings → TV Bluetooth steps)
+        tvBtView = buildTvBt();
+        topBar.addView(tvBtView, new LinearLayout.LayoutParams(-2, Ui.dp(this, 40)));
+
         // Top block (two short rows), arrow keys on the right:
-        //   [ media keys            ] [ ↑ ] [ CC ]
-        //   [ subtitle buttons ] [ ← ] [ ↓ ] [ → ]
+        //   [ media keys            ] [ ↑ ] [ ⌘ / CC / OK ]
+        //   [ subtitle / TV buttons ] [ ← ] [ ↓ ] [ → ]
         LinearLayout row1 = Ui.hbox(this), row2 = Ui.hbox(this);
         media = Ui.hbox(this);
-        mediaKey("prev", false, () -> conn.keysPlain(Keys.PREV)).setContentDescription("Previous");
-        mediaKey("playpause", false, () -> conn.keysPlain(Keys.PLAY)).setContentDescription("Play / pause");
-        mediaKey("next", false, () -> conn.keysPlain(Keys.NEXT)).setContentDescription("Next");
-        mediaKey("voldown", true, () -> conn.keysPlain(Keys.VOLDOWN)).setContentDescription("Volume down");
-        mediaKey("mute", false, () -> conn.keysPlain(Keys.MUTE)).setContentDescription("Mute");
-        mediaKey("volup", true, () -> conn.keysPlain(Keys.VOLUP)).setContentDescription("Volume up");
+        mediaKey(media, "prev", false, () -> conn.keysPlain(Keys.PREV)).setContentDescription("Previous");
+        mediaKey(media, "playpause", false, () -> conn.keysPlain(Keys.PLAY)).setContentDescription("Play / pause");
+        mediaKey(media, "next", false, () -> conn.keysPlain(Keys.NEXT)).setContentDescription("Next");
+        mediaKey(media, "voldown", true, () -> conn.keysPlain(Keys.VOLDOWN)).setContentDescription("Volume down");
+        mediaKey(media, "mute", false, () -> conn.keysPlain(Keys.MUTE)).setContentDescription("Mute");
+        mediaKey(media, "volup", true, () -> conn.keysPlain(Keys.VOLUP)).setContentDescription("Volume up");
         spaceRow(media);
         row1.addView(media, new LinearLayout.LayoutParams(0, -1, 1));
-        row1.addView(arrowKey("up", Keys.UP), arrowLp());
-        ccBtn = smallKey("cc", this::subtitleSearch); // only while PotPlayer is open (its space stays, so the arrows line up)
+
+        tvMedia = Ui.hbox(this);
+        String[][] tm = {{"rew", "KEY_BACK"}, {"play", "KEY_PLAY"}, {"pause", "KEY_PAUSE"}, {"ff", "KEY_FORWARDS"},
+                {"voldown", "KEY_VOLUMEDOWN"}, {"mute", "KEY_MUTE"}, {"volup", "KEY_VOLUMEUP"}};
+        for (String[] k : tm) mediaKey(tvMedia, k[0], k[0].startsWith("vol"), () -> tvKey(k[1])).setContentDescription(k[0]);
+        spaceRow(tvMedia);
+        row1.addView(tvMedia, new LinearLayout.LayoutParams(0, -1, 1));
+
+        row1.addView(arrowKey("up", Keys.UP, "KEY_UP"), arrowLp());
+
+        // top-right: ⌘ shortcuts (laptop), subtitle search while PotPlayer is open, OK on the TV
+        FrameLayout slot = new FrameLayout(this);
+        cmdBtn = smallKey("cmd", this::toggleQuick);
+        cmdBtn.setContentDescription("Shortcuts");
+        ccBtn = smallKey("cc", this::subtitleSearch);
         ccBtn.colors(Ui.CARD, Ui.ACCENT_LIGHT);
         ccBtn.setContentDescription("Search subtitles (PotPlayer)");
-        ccBtn.setVisibility(View.INVISIBLE);
-        row1.addView(ccBtn, arrowLp());
+        okBtn = new IconKey(this, null, "OK");
+        okBtn.colors(Ui.CARD2, Ui.TEXT);
+        okBtn.textSp = 13;
+        okBtn.radiusDp = 11;
+        okBtn.onTap = () -> tvKey("KEY_OK");
+        for (View v : new View[]{cmdBtn, ccBtn, okBtn}) slot.addView(v, new FrameLayout.LayoutParams(-1, -1));
+        row1.addView(slot, arrowLp());
 
-        subs = Ui.hbox(this); // PotPlayer subtitle row (Settings → PotPlayer buttons)
-        subs.setVisibility(View.INVISIBLE);
+        subs = Ui.hbox(this); // PotPlayer subtitle row (Settings → PotPlayer buttons), always shown
         row2.addView(subs, new LinearLayout.LayoutParams(0, -1, 1));
-        row2.addView(arrowKey("left", Keys.LEFT), arrowLp());
-        row2.addView(arrowKey("down", Keys.DOWN), arrowLp());
-        row2.addView(arrowKey("right", Keys.RIGHT), arrowLp());
+        tvRow = Ui.hbox(this);
+        tvRowKey("back", "KEY_RETURNS", "Back");
+        tvRowKey("home", "KEY_HOME", "Home");
+        tvRowKey("menu", "KEY_MENU", "Menu");
+        cursorBtn = smallKey("cursor", this::toggleCursor);
+        cursorBtn.setContentDescription("TV cursor");
+        tvRow.addView(cursorBtn, new LinearLayout.LayoutParams(0, -1, 1));
+        spaceRow(tvRow);
+        row2.addView(tvRow, new LinearLayout.LayoutParams(0, -1, 1));
+        row2.addView(arrowKey("left", Keys.LEFT, "KEY_LEFT"), arrowLp());
+        row2.addView(arrowKey("down", Keys.DOWN, "KEY_DOWN"), arrowLp());
+        row2.addView(arrowKey("right", Keys.RIGHT, "KEY_RIGHT"), arrowLp());
 
         top = Ui.vbox(this);
         top.addView(row1, new LinearLayout.LayoutParams(-1, Ui.dp(this, ROW)));
@@ -95,43 +146,154 @@ public class TouchpadActivity extends BaseActivity {
         pad = new FrameLayout(this);
         pad.setBackground(Ui.round(this, Ui.CARD, 22));
         if (!Ui.night) pad.setElevation(Ui.dp(this, 1.5f));
+        padHint = Ui.text(this, "", 13, Ui.MUTED);
+        padHint.setGravity(Gravity.CENTER);
+        padHint.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 14));
+        pad.addView(padHint, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         c.addView(pad, new LinearLayout.LayoutParams(-1, 0, 1));
-        touch = new PadTouch(this, pad, this::showHolding);
-        pad.setOnTouchListener((v, e) -> { touch.onTouch(e); return true; });
+        touch = new PadTouch(this, pad, on -> { });
+        tvPad = new TvPad(pad);
+        pad.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN && tvMode && !tv.isConnected()) tvReady();
+            if (tvMode) tvPad.onTouch(e); else touch.onTouch(e);
+            return true;
+        });
 
-        // shortcut strip (Alt+Tab, Desktop, Copy…): ▲ shows them all
+        // shortcut strip (Alt+Tab, Desktop, Copy…): hidden until ⌘ is tapped
         quick = QuickKeys.row(this);
         c.addView(quick, Ui.lp(-1, -2));
 
-        // number pad (with F1–F12), folded away until its button is tapped
+        // number pads, folded away until their button is tapped
         numpad = buildNumpad();
         c.addView(numpad, Ui.lp(-1, -2));
+        tvNumpad = buildTvNumpad();
+        c.addView(tvNumpad, Ui.lp(-1, -2));
 
         // bottom buttons: number pad · keyboard
         bottom = Ui.hbox(this);
         bottom.setPadding(0, Ui.dp(this, 10), 0, 0);
         numBtn = bottomKey("keypad", v -> setNumpad(!numpadOpen()));
         numBtn.setContentDescription("Number pad");
-        IconKey kbBtn = bottomKey("kbd", v -> kb.toggle());
-        kbBtn.colors(Ui.ACCENT, Ui.WHITE);
+        kbBtn = bottomKey("kbd", v -> { if (tvMode) TvType.show(this); else kb.toggle(); });
+        kbBtn.colors(Ui.CARD2, Ui.TEXT);
         kbBtn.setContentDescription("Keyboard");
         c.addView(bottom, Ui.lp(-1, -2));
 
         root.addView(kb.keysView, Ui.lp(-1, -2)); // special keys sit just above the phone keyboard
-        kb.setOnShown(this::typing);
+        kb.setOnShown(on -> { typing = on; layoutParts(); });
 
-        applyNumpad();
         buildSubs();
-        if (getIntent().getBooleanExtra("keyboard", false)) kb.show();
+        layoutParts();
+        if (!tvMode && getIntent().getBooleanExtra("keyboard", false)) kb.show();
     }
 
-    // ---------------- media + PotPlayer ----------------
+    // ---------------- laptop ⇄ TV ----------------
 
-    private IconKey mediaKey(String icon, boolean repeat, Runnable r) {
+    private void setMode(boolean toTv) {
+        if (toTv && !TvConn.hasTv(this)) { startActivity(new Intent(this, TvSetupActivity.class).putExtra("first", true)); return; }
+        touch.release();
+        tvPad.release();
+        if (kb.isShown()) kb.hide();
+        tvMode = toTv;
+        needsConnection = !toTv;
+        if (toTv && tv.state == TvConn.IDLE) tv.connect();
+        if (!toTv && !conn.isConnected()) Ui.toast(this, "Not connected to the laptop");
+        layoutParts();
+    }
+
+    /** Shows the parts that belong to the laptop or the TV side, and hides the rest while typing. */
+    private void layoutParts() {
+        boolean on = numpadOpen();
+        int vis = typing ? View.GONE : View.VISIBLE;
+        bar.setVisibility(vis);
+        top.setVisibility(vis);
+        bottom.setVisibility(vis);
+        title.setText(tvMode ? "TV" : "Mouse");
+        modeBtn.setText(tvMode ? "⇄  PC" : "⇄  TV");
+        modeBtn.setContentDescription(tvMode ? "Switch to the laptop" : "Switch to the TV");
+        bt.setHidden(tvMode);
+        tvBtView.setVisibility(tvMode ? View.VISIBLE : View.GONE);
+        media.setVisibility(tvMode ? View.GONE : View.VISIBLE);
+        tvMedia.setVisibility(tvMode ? View.VISIBLE : View.GONE);
+        tvRow.setVisibility(tvMode ? View.VISIBLE : View.GONE);
+        updatePot();
+        quick.setVisibility(!typing && !tvMode && quickShown() ? View.VISIBLE : View.GONE);
+        cmdBtn.colors(Ui.CARD, quickShown() ? Ui.ACCENT_LIGHT : Ui.TEXT);
+        numpad.setVisibility(!typing && on && !tvMode ? View.VISIBLE : View.GONE);
+        tvNumpad.setVisibility(!typing && on && tvMode ? View.VISIBLE : View.GONE);
+        numBtn.colors(on ? Ui.ACCENT : Ui.CARD2, on ? Ui.WHITE : Ui.TEXT);
+        QuickKeys.refresh(this, quick, !on); // with the number pad open the shortcut strip stays one line
+        styleCursor();
+    }
+
+    private void styleCursor() {
+        cursorBtn.colors(Ui.CARD, tvPad.cursor ? Ui.ACCENT_LIGHT : Ui.TEXT);
+        padHint.setVisibility(tvMode ? View.VISIBLE : View.GONE);
+        padHint.setText(tvPad.cursor ? "Slide = move the TV cursor (faster goes further)\nTap = click  ·  2-finger tap = Back"
+                : "Swipe = arrows  ·  swipe and hold = keep going\nTap = OK  ·  2-finger tap = Back");
+    }
+
+    private void toggleCursor() {
+        if (!tvReady()) return;
+        tv.cursorMode();
+        tvPad.cursor = !tvPad.cursor;
+        styleCursor();
+        Ui.toast(this, tvPad.cursor ? "TV cursor on (works in the TV browser)" : "TV cursor off: swipes are arrows again");
+    }
+
+    private boolean tvReady() {
+        if (tv.isConnected()) return true;
+        if (!TvConn.hasTv(this)) { startActivity(new Intent(this, TvSetupActivity.class)); return false; }
+        Ui.toast(this, tv.state == TvConn.CONNECTING ? "Still connecting to the TV…" : "Not connected to the TV");
+        if (tv.state == TvConn.IDLE) tv.connect();
+        return false;
+    }
+
+    private void tvKey(String k) { if (tvReady()) tv.key(k); }
+
+    private LinearLayout buildTvBt() {
+        LinearLayout v = Ui.hbox(this);
+        v.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 14), 0);
+        Ui.setBg(v, Ui.CARD2, 20);
+        TvViews.Key icon = new TvViews.Key(this, "bt", null, null, false, null);
+        icon.fill = 0;
+        icon.fillDown = 0;
+        icon.iconDp = 20;
+        icon.onTap = this::tvBluetooth;
+        v.addView(icon, new LinearLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 30)));
+        TextView t = Ui.text(this, "Bluetooth", 14, Ui.TEXT);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        v.addView(t, new LinearLayout.LayoutParams(-2, -2));
+        v.setContentDescription("Turn the TV's Bluetooth on or off. Hold to change the steps.");
+        v.setOnClickListener(x -> { Ui.haptic(x); tvBluetooth(); });
+        v.setOnLongClickListener(x -> { startActivity(new Intent(this, TvBtActivity.class)); return true; });
+        return v;
+    }
+
+    private void tvBluetooth() {
+        if (!TvBt.has(this)) {
+            Ui.toast(this, "First show the app how you switch the TV's Bluetooth");
+            startActivity(new Intent(this, TvBtActivity.class));
+            return;
+        }
+        if (!tvReady()) return;
+        if (TvBt.running()) { Ui.toast(this, "Still switching…"); return; }
+        if (TvBt.run(this)) Ui.toast(this, "Switching the TV's Bluetooth…");
+    }
+
+    // ---------------- top rows ----------------
+
+    private IconKey mediaKey(LinearLayout row, String icon, boolean repeat, Runnable r) {
         IconKey k = smallKey(icon, r);
         k.repeat = repeat;
-        media.addView(k, new LinearLayout.LayoutParams(0, -1, 1));
+        row.addView(k, new LinearLayout.LayoutParams(0, -1, 1));
         return k;
+    }
+
+    private void tvRowKey(String icon, String key, String desc) {
+        IconKey k = smallKey(icon, () -> tvKey(key));
+        k.setContentDescription(desc);
+        tvRow.addView(k, new LinearLayout.LayoutParams(0, -1, 1));
     }
 
     /** A short button for the top rows. */
@@ -145,9 +307,9 @@ public class TouchpadActivity extends BaseActivity {
         return k;
     }
 
-    /** ↑ ← ↓ →: they repeat while held. */
-    private IconKey arrowKey(String icon, int vk) {
-        IconKey k = smallKey(icon, () -> conn.keys(vk));
+    /** ↑ ← ↓ →: they repeat while held, on the laptop or the TV. */
+    private IconKey arrowKey(String icon, int vk, String tvk) {
+        IconKey k = smallKey(icon, () -> { if (tvMode) tvKey(tvk); else conn.keys(vk); });
         k.colors(Ui.CARD2, Ui.TEXT);
         k.iconDp = 22;
         k.strokeDp = 2.4f;
@@ -173,6 +335,17 @@ public class TouchpadActivity extends BaseActivity {
             v.setLayoutParams(lp);
         }
     }
+
+    // ---------------- shortcut strip ----------------
+
+    private boolean quickShown() { return Prefs.sp(this).getBoolean("quick_shown", false); }
+
+    private void toggleQuick() {
+        Prefs.put(this, "quick_shown", !quickShown());
+        layoutParts();
+    }
+
+    // ---------------- PotPlayer ----------------
 
     private void subtitleSearch() { potKeys(Prefs.potSearch(this), "subtitle search"); }
 
@@ -203,32 +376,20 @@ public class TouchpadActivity extends BaseActivity {
         updatePot();
     }
 
+    /**
+     * The subtitle row is always there on the laptop side (the PC says so if PotPlayer isn't open).
+     * The top-right spot is ⌘ (shortcuts), or subtitle search while PotPlayer is open, or OK on the TV side.
+     */
     private void updatePot() {
-        boolean open = potOpen && conn.isConnected();
         // INVISIBLE (not GONE) so the arrow keys keep their places
-        ccBtn.setVisibility(open ? View.VISIBLE : View.INVISIBLE);
-        subs.setVisibility(open && Prefs.potRow(this) && subs.getChildCount() > 0 ? View.VISIBLE : View.INVISIBLE);
+        subs.setVisibility(tvMode ? View.GONE : Prefs.potRow(this) && subs.getChildCount() > 0 ? View.VISIBLE : View.INVISIBLE);
+        boolean pot = !tvMode && potOpen && conn.isConnected();
+        cmdBtn.setVisibility(!tvMode && !pot ? View.VISIBLE : View.GONE);
+        ccBtn.setVisibility(pot ? View.VISIBLE : View.GONE);
+        okBtn.setVisibility(tvMode ? View.VISIBLE : View.GONE);
     }
 
-    // ---------------- typing / holding ----------------
-
-    /** While typing, only the touchpad stays (plus the typed text and special keys), so it keeps a usable size. */
-    private void typing(boolean on) {
-        typing = on;
-        int vis = on ? View.GONE : View.VISIBLE;
-        if (bar != null) bar.setVisibility(vis);
-        top.setVisibility(vis);
-        quick.setVisibility(vis);
-        bottom.setVisibility(vis);
-        applyNumpad();
-    }
-
-    /** The touchpad turns blue while something is picked up (tap to drop). */
-    private void showHolding(boolean on) {
-        pad.setBackground(Ui.round(this, on ? Ui.SELECTED : Ui.CARD, 22));
-    }
-
-    // ---------------- number pad / arrow keys ----------------
+    // ---------------- number pads ----------------
 
     private boolean numpadOpen() {
         String p = Prefs.sp(this).getString("pad_panel", null);
@@ -238,14 +399,7 @@ public class TouchpadActivity extends BaseActivity {
 
     private void setNumpad(boolean on) {
         Prefs.put(this, "pad_panel", on ? "num" : "");
-        applyNumpad();
-    }
-
-    private void applyNumpad() {
-        boolean on = numpadOpen();
-        numpad.setVisibility(!typing && on ? View.VISIBLE : View.GONE);
-        numBtn.colors(on ? Ui.ACCENT : Ui.CARD2, on ? Ui.WHITE : Ui.TEXT);
-        QuickKeys.refresh(this, quick, !on); // with the number pad open the shortcut strip stays one line
+        layoutParts();
     }
 
     private IconKey bottomKey(String icon, View.OnClickListener l) {
@@ -277,7 +431,8 @@ public class TouchpadActivity extends BaseActivity {
             ll.bottomMargin = Ui.dp(this, 6);
             box.addView(line, ll);
         }
-        String[][] rows = {{"7", "8", "9", "⌫"}, {"4", "5", "6", "−"}, {"1", "2", "3", "+"}, {"0", ".", "Tab", "↵"}};
+        // phone order: 1 2 3 on top, 0 in the middle below 7 8 9
+        String[][] rows = {{"1", "2", "3", "⌫"}, {"4", "5", "6", "−"}, {"7", "8", "9", "+"}, {".", "0", "Tab", "↵"}};
         for (String[] r : rows) {
             LinearLayout line = Ui.hbox(this);
             for (int i = 0; i < r.length; i++) {
@@ -292,6 +447,41 @@ public class TouchpadActivity extends BaseActivity {
             ll.bottomMargin = Ui.dp(this, 6);
             box.addView(line, ll);
         }
+        return box;
+    }
+
+    /** The TV's number keys and colour keys. */
+    private LinearLayout buildTvNumpad() {
+        LinearLayout box = Ui.vbox(this);
+        box.setPadding(0, Ui.dp(this, 8), 0, 0);
+        String[][] rows = {{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}, {"·", "0", "CC"}};
+        for (String[] r : rows) {
+            LinearLayout line = Ui.hbox(this);
+            for (int i = 0; i < r.length; i++) {
+                String t = r[i];
+                String k = t.equals("·") ? "KEY_CHANNELDOT" : t.equals("CC") ? "KEY_SUBTITLE" : "KEY_" + t;
+                TextView v = padKey(t, t.length() > 1 ? 15 : 20, t.length() > 1 || t.equals("·") ? Ui.ACCENT_LIGHT : Ui.TEXT, () -> tvKey(k));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1);
+                if (i < r.length - 1) lp.setMarginEnd(Ui.dp(this, 6));
+                line.addView(v, lp);
+            }
+            LinearLayout.LayoutParams ll = Ui.lp(-1, -2);
+            ll.bottomMargin = Ui.dp(this, 6);
+            box.addView(line, ll);
+        }
+        LinearLayout colours = Ui.hbox(this);
+        int[] cols = {0xFFE57373, 0xFF81C784, 0xFFFFD54F, 0xFF7986CB};
+        String[] ck = {"KEY_RED", "KEY_GREEN", "KEY_YELLOW", "KEY_BLUE"};
+        for (int i = 0; i < 4; i++) {
+            String k = ck[i];
+            TextView v = new TextView(this);
+            Ui.setBg(v, cols[i], 10);
+            v.setOnClickListener(x -> { Ui.haptic(x); tvKey(k); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 26), 1);
+            if (i < 3) lp.setMarginEnd(Ui.dp(this, 10));
+            colours.addView(v, lp);
+        }
+        box.addView(colours, Ui.lp(-1, -2));
         return box;
     }
 
@@ -319,21 +509,26 @@ public class TouchpadActivity extends BaseActivity {
 
     @Override protected void onResume() {
         super.onResume();
-        QuickKeys.refresh(this, quick, !numpadOpen()); // pick up changes from the editor
+        tv.addListener(this);
+        if (tvMode && TvConn.hasTv(this) && tv.state == TvConn.IDLE) tv.connect();
         bt.refresh();
         buildSubs();                     // pick up changes from Settings → PotPlayer buttons
+        layoutParts();                   // and from the shortcut editor
         if (conn.isConnected()) conn.send(Conn.msg("pot_q"));
     }
 
     @Override protected void onPause() {
         QuickKeys.releaseNow();
         touch.release();
+        tvPad.release();
+        tv.removeListener(this);
         super.onPause();
     }
 
     @Override public void onState(int st) {
         super.onState(st);
         bt.onState(st);
+        if (tvMode) bt.setHidden(true);
         if (st == Conn.CONNECTED) conn.send(Conn.msg("pot_q"));
         else potOpen = false;
         updatePot();
@@ -343,6 +538,24 @@ public class TouchpadActivity extends BaseActivity {
         super.onMessage(t, m);
         bt.onMessage(t, m);
         if (t.equals("pot")) { potOpen = m.optBoolean("on"); updatePot(); }
+    }
+
+    @Override public void onTvState() { }
+
+    @Override public void onTvData(String kind, Object data) {
+        if (!tvMode) return;
+        if (kind.equals("textbox")) TvType.onTextbox(this, data); // a text box opened on the TV: bring up the keyboard
+        else if (kind.equals("pin")) Ui.toast(this, "The TV wants a code: open the TV remote page to pair");
+    }
+
+    /** On the TV side the phone's volume buttons change the TV volume. */
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        int k = e.getKeyCode();
+        if (tvMode && (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) && tv.isConnected()) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) tv.key(k == KeyEvent.KEYCODE_VOLUME_UP ? "KEY_VOLUMEUP" : "KEY_VOLUMEDOWN");
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
     }
 
     @Override public void onBackPressed() {

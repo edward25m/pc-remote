@@ -217,6 +217,22 @@ final class TvViews {
                 path.lineTo(cx, t + 3.5f * u); path.lineTo(l + 16.5f * u, t + 8 * u); path.lineTo(l + 7 * u, t + 16.5f * u);
                 c.drawPath(path, p);
                 break;
+            case "cmd": // ⌘ command key: a square with a loop at each corner
+                c.drawLine(l + 6.5f * u, t + 9 * u, l + 17.5f * u, t + 9 * u, p);
+                c.drawLine(l + 6.5f * u, t + 15 * u, l + 17.5f * u, t + 15 * u, p);
+                c.drawLine(l + 9 * u, t + 6.5f * u, l + 9 * u, t + 17.5f * u, p);
+                c.drawLine(l + 15 * u, t + 6.5f * u, l + 15 * u, t + 17.5f * u, p);
+                c.drawArc(new RectF(l + 4 * u, t + 4 * u, l + 9 * u, t + 9 * u), 90, 270, false, p);
+                c.drawArc(new RectF(l + 15 * u, t + 4 * u, l + 20 * u, t + 9 * u), 180, 270, false, p);
+                c.drawArc(new RectF(l + 4 * u, t + 15 * u, l + 9 * u, t + 20 * u), 0, 270, false, p);
+                c.drawArc(new RectF(l + 15 * u, t + 15 * u, l + 20 * u, t + 20 * u), -90, 270, false, p);
+                break;
+            case "cursor": // mouse pointer
+                path.moveTo(l + 6 * u, t + 3 * u); path.lineTo(l + 6 * u, t + 19 * u); path.lineTo(l + 10 * u, t + 15 * u);
+                path.lineTo(l + 13 * u, t + 21 * u); path.lineTo(l + 15.5f * u, t + 20 * u); path.lineTo(l + 12.5f * u, t + 14 * u);
+                path.lineTo(l + 18 * u, t + 14 * u); path.close();
+                c.drawPath(path, p);
+                break;
             case "plus":
                 c.drawLine(cx - 6 * u, cy, cx + 6 * u, cy, p);
                 c.drawLine(cx, cy - 6 * u, cx, cy + 6 * u, p);
@@ -325,7 +341,7 @@ final class TvViews {
             // soft ring between the arrows and OK
             bg.setColor(ring());
             c.drawCircle(cx, cy, r + Ui.dp(getContext(), 7), bg);
-            ok.setColor("ok".equals(down) ? 0xFF1D4ED8 : Ui.ACCENT);
+            ok.setColor("ok".equals(down) ? 0xFF3D5886 : Ui.ACCENT);
             c.drawCircle(cx, cy, r, ok);
             okText.setTextSize(r * 0.42f);
             c.drawText("OK", cx, cy - (okText.descent() + okText.ascent()) / 2f, okText);

@@ -62,6 +62,7 @@
         <activity android:name=".TvActivity"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".TvSetupActivity" />
+        <activity android:name=".TvBtActivity" />
         <activity android:name=".PowerActivity" />
         <activity android:name=".ScreenActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"

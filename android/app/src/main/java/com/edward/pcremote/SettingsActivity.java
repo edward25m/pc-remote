@@ -39,12 +39,16 @@ public class SettingsActivity extends BaseActivity {
                 Prefs.sp(this).getBoolean("auto_mouse", true), on -> Prefs.put(this, "auto_mouse", on)), lp());
 
         box.addView(Ui.section(this, "Quick keys row"));
-        box.addView(link("Choose quick keys", "The shortcut strip on the Mouse and Screen pages (tap ▲ on it to see them all): Alt+Tab, Alt+F4, Win, copy/paste… or make your own",
+        box.addView(link("Choose quick keys", "The shortcut strip on the Mouse and Screen pages (open it with the ⌘ button, top right of the Mouse page): Alt+Tab, Alt+F4, Win, copy/paste… or make your own",
                 () -> startActivity(new Intent(this, QuickKeysActivity.class))), lp());
 
         box.addView(Ui.section(this, "PotPlayer"));
-        box.addView(link("PotPlayer buttons", "Subtitle search next to the media keys and a subtitle row (on/off, slower, faster) on the Mouse page, shown only while PotPlayer is open. Turn the row on or off and change the keys here.",
+        box.addView(link("PotPlayer buttons", "Subtitle search next to the media keys and a subtitle row (on/off, slower, faster) on the Mouse page. The row is always there; subtitle search takes the ⌘ spot while PotPlayer is open. Turn the row on or off and change the keys here.",
                 () -> startActivity(new Intent(this, PotPlayerActivity.class))), lp());
+
+        box.addView(Ui.section(this, "TV"));
+        box.addView(link("TV Bluetooth steps", "Teach the app the keys you press to turn the TV's Bluetooth on or off. The Bluetooth button on the Mouse page (TV side) repeats them.",
+                () -> startActivity(new Intent(this, TvBtActivity.class))), lp());
 
         box.addView(Ui.section(this, "Notification bar"));
         box.addView(link("Choose buttons", "Media keys, Alt+F4, your own buttons…", () -> startActivity(new Intent(this, NotifBarActivity.class))), lp());

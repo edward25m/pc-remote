@@ -420,7 +420,7 @@ final class TvConn {
 
     // ------------------------------------------------------------------ commands
 
-    void key(String k) { pub("remote_service", "actions", "sendkey", k); }
+    void key(String k) { if (TvBt.recording) TvBt.recorded(k); pub("remote_service", "actions", "sendkey", k); }
 
     private volatile long lastTextSent;
 

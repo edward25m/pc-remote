@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:colorPrimary">#2563EB</item>
+        <item name="android:colorPrimary">#4A6A9E</item>
         <item name="android:colorPrimaryDark">#FFFFFF</item>
-        <item name="android:colorAccent">#2563EB</item>
+        <item name="android:colorAccent">#4A6A9E</item>
         <item name="android:windowBackground">#F3F6FB</item>
         <item name="android:textColorPrimary">#0F172A</item>
         <item name="android:textColorSecondary">#64748B</item>
@@ -11,7 +11,7 @@
         <item name="android:editTextStyle">@style/EditNoAutofill</item>
     </style>
     <style name="AppTheme.Night" parent="android:Theme.Material.NoActionBar">
-        <item name="android:colorPrimary">#2563EB</item>
+        <item name="android:colorPrimary">#4A6A9E</item>
         <item name="android:colorPrimaryDark">#000000</item>
         <item name="android:colorAccent">#3B82F6</item>
         <item name="android:windowBackground">#000000</item>
@@ -32,7 +32,7 @@
         <item name="android:backgroundDimEnabled">false</item>
     </style>
     <style name="Dialog" parent="android:Theme.Material.Light.Dialog.Alert">
-        <item name="android:colorAccent">#2563EB</item>
+        <item name="android:colorAccent">#4A6A9E</item>
         <item name="android:windowBackground">@drawable/dialog_bg</item>
         <item name="android:editTextStyle">@style/EditNoAutofill</item>
     </style>

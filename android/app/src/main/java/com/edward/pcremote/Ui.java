@@ -18,7 +18,7 @@ import android.widget.Toast;
 
 /** Small helpers so every screen shares the same dark-blue look. */
 public final class Ui {
-    public static final int ACCENT = 0xFF2563EB, WHITE = 0xFFFFFFFF;
+    public static final int ACCENT = 0xFF4A6A9E, WHITE = 0xFFFFFFFF;
     public static int BG, BAR, CARD, CARD2, ACCENT_LIGHT, TEXT, MUTED, ON, SELECTED;
     public static boolean night;
     static { load(false); }
@@ -29,10 +29,10 @@ public final class Ui {
         night = dark;
         if (dark) { // AMOLED: true black
             BG = 0xFF000000; BAR = 0xFF000000; CARD = 0xFF121212; CARD2 = 0xFF262626;
-            ACCENT_LIGHT = 0xFF60A5FA; TEXT = 0xFFF5F5F5; MUTED = 0xFF9CA3AF; ON = 0xFF38BDF8; SELECTED = 0xFF1E3A8A;
+            ACCENT_LIGHT = 0xFF94AACB; TEXT = 0xFFF5F5F5; MUTED = 0xFF9CA3AF; ON = 0xFF86B3C9; SELECTED = 0xFF1F2937;
         } else {
             BG = 0xFFF3F6FB; BAR = 0xFFFFFFFF; CARD = 0xFFFFFFFF; CARD2 = 0xFFE3E9F2;
-            ACCENT_LIGHT = 0xFF1D4ED8; TEXT = 0xFF0F172A; MUTED = 0xFF64748B; ON = 0xFF0369A1; SELECTED = 0xFFDBEAFE;
+            ACCENT_LIGHT = 0xFF3F5B88; TEXT = 0xFF0F172A; MUTED = 0xFF64748B; ON = 0xFF2E6A85; SELECTED = 0xFFE6EBF2;
         }
     }
 
@@ -52,7 +52,7 @@ public final class Ui {
         d.setSystemUiVisibility(f);
     }
 
-    private static boolean isAccent(int color) { return color == ACCENT || color == 0xFF1D4ED8; }
+    private static boolean isAccent(int color) { return color == ACCENT || color == 0xFF3F5B88; }
 
     public static int dp(Context c, float v) {
         return Math.round(v * c.getResources().getDisplayMetrics().density);
