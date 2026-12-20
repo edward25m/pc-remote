@@ -575,7 +575,7 @@ namespace PCRemote
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "OpenDesktopW")]
         static extern IntPtr OpenDesktop(string name, uint flags, bool inherit, uint access);
         [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr d);
-        [DllImport("user32.dll", SetLastError = true)]
+        [DllImport("user32.dll", SetLastError = true, EntryPoint = "GetUserObjectInformationW")]
         static extern bool GetUserObjectInformation(IntPtr obj, int index, byte[] info, int len, out int needed);
     }
 }

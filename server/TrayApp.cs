@@ -43,12 +43,22 @@ namespace PCRemote
             }) { IsBackground = true }.Start());
             var folder = new ToolStripMenuItem("Open log folder", null, (s, e) => { try { System.Diagnostics.Process.Start(Config.Dir); } catch { } });
             var exit = new ToolStripMenuItem("Exit", null, (s, e) => { icon.Visible = false; Environment.Exit(0); });
-            menu.Items.AddRange(new ToolStripItem[] { title, status, new ToolStripSeparator(), rename, allowedMenu, autostart, admin, update, fix, help, folder, new ToolStripSeparator(), exit });
+            var restart = new ToolStripMenuItem("Restart PC Remote", null, (s, e) => { icon.Visible = false; Admin.RestartNormal(); });
+            menu.Items.AddRange(new ToolStripItem[] { title, status, new ToolStripSeparator(), rename, allowedMenu, autostart, admin, update, fix, help, folder, new ToolStripSeparator(), restart, exit });
             menu.Opening += (s, e) => { RefreshAllowed(); autostart.Checked = Autostart.IsOn(); RefreshAdmin(); };
             RefreshAdmin();
 
             icon = new NotifyIcon { Icon = Program.AppIcon(), Text = "PC Remote", ContextMenuStrip = menu, Visible = true };
-            icon.DoubleClick += (s, e) => ShowHelp();
+            // Left click opens the same menu as right click
+            icon.MouseUp += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                try
+                {
+                    typeof(NotifyIcon).GetMethod("ShowContextMenu", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.Invoke(icon, null);
+                }
+                catch { }
+            };
             icon.BalloonTipClicked += (s, e) => { var a = balloonClick; balloonClick = null; a?.Invoke(); };
 
             Server.Changed += () => Ui(UpdateStatus);
