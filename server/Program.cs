@@ -22,6 +22,10 @@ namespace PCRemote
         [STAThread]
         static void Main(string[] args)
         {
+            // The UAC helper: the Windows service (SYSTEM) and the helper copy it starts in the user's session
+            if (Array.IndexOf(args, "--service") >= 0) { System.ServiceProcess.ServiceBase.Run(new UacHelper.Service()); return; }
+            if (Array.IndexOf(args, "--uachelper") >= 0) { UacHelper.RunHelper(); return; }
+
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -51,13 +55,14 @@ namespace PCRemote
 
                 Config.Load();
 
-                // Admin mode is on but this copy started normally (Start menu, after an update…):
-                // hand over to the admin copy via the scheduled task. No prompt needed.
-                if (!Admin.IsElevated() && Array.IndexOf(args, "--portable") < 0 && Admin.IsOn() && Admin.MayRelaunch())
+                // Started as administrator by the old "admin mode" task: we already have admin rights, so swap
+                // admin mode for the UAC helper without any Windows prompt, then carry on as a normal app.
+                if (Admin.IsElevated() && Array.IndexOf(args, "--portable") < 0 && Admin.OldTaskExists())
                 {
-                    mutex.ReleaseMutex();
-                    if (Admin.RunTask()) return;
-                    mutex.WaitOne(0); // couldn't: carry on as a normal app
+                    Admin.InstallHelper();
+                    try { Autostart.Set(true); } catch { }
+                    Admin.RestartNormal();
+                    return;
                 }
                 bool firstRun = Array.IndexOf(args, "--firstrun") >= 0;
                 if (firstRun || !Config.Data.FirewallDone) Firewall.Ensure();

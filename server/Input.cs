@@ -42,9 +42,41 @@ namespace PCRemote
             0xAD,0xAE,0xAF,0xB0,0xB1,0xB2,0xB3                 // volume + media keys
         };
 
+        [DllImport("user32.dll", EntryPoint = "SendInput", SetLastError = true)]
+        static extern uint SendInputPtr(uint nInputs, IntPtr pInputs, int cbSize);
+
+        /// Goes through the UAC helper when it's installed (so admin windows and UAC prompts get the input too),
+        /// otherwise straight to Windows.
         static void Send(params INPUT[] inputs)
         {
+            if (inputs.Length == 0) return;
+            if (!UacHelper.IsHelperProcess && UacHelper.SendInput(Pack(inputs))) return;
             SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        static byte[] Pack(INPUT[] inputs)
+        {
+            int cb = Marshal.SizeOf(typeof(INPUT));
+            var buf = new byte[cb * inputs.Length];
+            var h = GCHandle.Alloc(buf, GCHandleType.Pinned);
+            try
+            {
+                for (int i = 0; i < inputs.Length; i++)
+                    Marshal.StructureToPtr(inputs[i], IntPtr.Add(h.AddrOfPinnedObject(), i * cb), false);
+            }
+            finally { h.Free(); }
+            return buf;
+        }
+
+        /// Used by the UAC helper: sends INPUT structs packed by Pack().
+        public static bool SendPacked(byte[] buf)
+        {
+            int cb = Marshal.SizeOf(typeof(INPUT));
+            int n = buf.Length / cb;
+            if (n == 0 || buf.Length % cb != 0) return false;
+            var h = GCHandle.Alloc(buf, GCHandleType.Pinned);
+            try { return SendInputPtr((uint)n, h.AddrOfPinnedObject(), cb) == n; }
+            finally { h.Free(); }
         }
 
         static INPUT Mouse(uint flags, int dx = 0, int dy = 0, uint data = 0)

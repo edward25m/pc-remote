@@ -33,7 +33,7 @@ namespace PCRemote
             }) { Checked = Autostart.IsOn() };
             var update = new ToolStripMenuItem("Check for updates", null, (s, e) => new Thread(() => Updater.CheckInteractive()) { IsBackground = true }.Start());
             var help = new ToolStripMenuItem("How to connect…", null, (s, e) => ShowHelp());
-            admin = new ToolStripMenuItem("Admin mode (control admin windows && UAC prompts)", null, (s, e) => Admin.Toggle());
+            admin = new ToolStripMenuItem("UAC helper", null, (s, e) => { Admin.ToggleFromMenu(); RefreshAdmin(); });
             var fix = new ToolStripMenuItem("Fix connection problems", null, (s, e) => new Thread(() =>
             {
                 Firewall.Ensure();
@@ -54,13 +54,18 @@ namespace PCRemote
             Server.Changed += () => Ui(UpdateStatus);
             Server.Start();
 
-            if (!Admin.IsElevated() && !Config.Data.AdminAsked)
+            // Offer the UAC helper once; offer again only when an installed (or old admin-mode) setup needs updating
+            if (!Admin.UpToDate())
             {
-                Config.Data.AdminAsked = true;
-                Config.Save();
-                var t = new System.Windows.Forms.Timer { Interval = 4000 };
-                t.Tick += (s, e) => { t.Stop(); t.Dispose(); if (!Admin.IsOn()) Admin.TurnOn(true); };
-                t.Start();
+                bool upgrade = Admin.IsInstalled() || Admin.OldTaskExists();
+                if (upgrade || !Config.Data.HelperAsked)
+                {
+                    Config.Data.HelperAsked = true;
+                    Config.Save();
+                    var t = new System.Windows.Forms.Timer { Interval = 4000 };
+                    t.Tick += (s, e) => { t.Stop(); t.Dispose(); if (!Admin.UpToDate()) { Admin.Offer(upgrade); RefreshAdmin(); } };
+                    t.Start();
+                }
             }
             if (firstRun) Notify("PC Remote is running", "It lives here in the tray and starts with Windows. Open the PC Remote app on your phone to connect.");
             if (updated) Notify("PC Remote updated", "You're now on version " + Program.Version + ".");
@@ -73,14 +78,15 @@ namespace PCRemote
 
         ToolStripMenuItem admin;
 
-        /// Tick = admin mode is switched on. The text says if this copy isn't running as admin yet.
+        /// Tick = the UAC helper is installed and up to date.
         void RefreshAdmin()
         {
-            bool on = Admin.IsOn(), el = Admin.IsElevated();
-            admin.Checked = on;
-            admin.Text = !on ? "Admin mode: off (click to turn on)"
-                : el ? "Admin mode: on (click to turn off)"
-                : "Admin mode: on, but not running as admin yet (restart PC Remote)";
+            bool inst = Admin.IsInstalled(), ok = Admin.UpToDate();
+            admin.Checked = ok;
+            admin.Text = !inst ? "UAC helper: off (click to install)"
+                : !ok ? "UAC helper: needs updating (click to update)"
+                : UacHelper.Connected ? "UAC helper: on (click to remove)"
+                : "UAC helper: installed, starting… (click to remove)";
         }
 
         void Ui(Action a)

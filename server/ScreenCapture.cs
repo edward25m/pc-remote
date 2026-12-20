@@ -34,6 +34,12 @@ namespace PCRemote
 
         public byte[] Grab(int maxWidth, int quality)
         {
+            // A dimmed UAC prompt is on a separate, protected screen: only the SYSTEM helper can see it.
+            if (UacHelper.SecureDesktopActive())
+            {
+                var j = UacHelper.Grab(maxWidth, quality, out int sw, out int sh);
+                if (j != null) { ScreenW = sw; ScreenH = sh; return j; }
+            }
             Rectangle b = Screen.PrimaryScreen.Bounds;
             ScreenW = b.Width; ScreenH = b.Height;
             if (full == null || full.Width != b.Width || full.Height != b.Height)

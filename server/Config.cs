@@ -11,6 +11,7 @@ namespace PCRemote
         public string Name = Environment.MachineName;
         public bool FirewallDone;
         public bool AdminAsked;
+        public bool HelperAsked;
         public Dictionary<string, string> Allowed = new Dictionary<string, string>();
         public string LastUpdateCheck = "";
     }

@@ -135,7 +135,7 @@ namespace PCRemote
             if (!Elevation.ForegroundBlocked() || (DateTime.Now - lastBlockedWarn).TotalSeconds < 20) return;
             lastBlockedWarn = DateTime.Now;
             SendSafe(M("blocked", "msg", "The app in front on the PC (a game?) runs as administrator, so Windows is ignoring the mouse and keyboard. " +
-                "Fix: on the PC, right-click the PC Remote icon near the clock → Admin mode."));
+                "Fix: on the PC, right-click the PC Remote icon near the clock → UAC helper."));
         }
 
         void FastInput(byte[] p)

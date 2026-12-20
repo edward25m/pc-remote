@@ -137,8 +137,7 @@ namespace PCRemote
             string exeName = Path.GetFileName(target);
             string marker = Path.Combine(tmp, "PCRemote_update.started");
             try { File.Delete(marker); } catch { }
-            bool admin = Admin.IsOn();
-            try { Directory.CreateDirectory(Config.Dir); File.WriteAllText(Path.Combine(Config.Dir, "updated.flag"), "1"); } catch { }
+                        try { Directory.CreateDirectory(Config.Dir); File.WriteAllText(Path.Combine(Config.Dir, "updated.flag"), "1"); } catch { }
             File.WriteAllText(cmd,
                 "@echo off\r\n" +
                 "echo 1> \"" + marker + "\"\r\n" +
@@ -158,10 +157,10 @@ namespace PCRemote
                 "ping 127.0.0.1 -n 2 >nul\r\n" +
                 "if %n% lss 30 goto copy\r\n" +
                 ":copied\r\n" +
-                // start it again: through the admin task when admin mode is on, else directly
+                // start it again
                 "set n=0\r\n" +
                 ":start\r\n" +
-                (admin ? "schtasks /Run /TN \"" + Admin.TaskName + "\" >nul 2>&1\r\n" : "start \"\" \"" + target + "\" --tray --updated\r\n") +
+                "start \"\" \"" + target + "\" --tray --updated\r\n" +
                 "ping 127.0.0.1 -n 5 >nul\r\n" +
                 "tasklist /FI \"IMAGENAME eq " + exeName + "\" 2>nul | find /I \"" + exeName + "\" >nul\r\n" +
                 "if not errorlevel 1 goto done\r\n" +

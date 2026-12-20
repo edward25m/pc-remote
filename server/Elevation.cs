@@ -22,7 +22,7 @@ namespace PCRemote
         /// True if the window in front is "admin" and we are not (checked at most every 1.5 s).
         public static bool ForegroundBlocked()
         {
-            if (meElevated) return false;
+            if (meElevated || UacHelper.Connected) return false;
             if ((DateTime.Now - lastCheck).TotalMilliseconds < 1500) return lastResult;
             lastCheck = DateTime.Now;
             IntPtr w = GetForegroundWindow();
