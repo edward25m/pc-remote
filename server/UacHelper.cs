@@ -22,7 +22,7 @@ namespace PCRemote
     {
         public const string ServiceName = "PCRemoteHelper";
         /// Bump when the helper's protocol or behaviour changes: PC Remote then reinstalls the service (one Windows prompt).
-        public const int ProtocolVersion = 1;
+        public const int ProtocolVersion = 2;
         const string PipeName = "PCRemoteUacHelper_v1";
 
         public static string ServiceDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PC Remote");
@@ -69,7 +69,7 @@ namespace PCRemote
             Array.Copy(BitConverter.GetBytes(payload.Length), 0, msg, 1, 4);
             Array.Copy(payload, 0, msg, 5, payload.Length);
             var wt = pipe.WriteAsync(msg, 0, msg.Length);
-            if (!wt.Wait(ms)) throw new TimeoutException("write");
+            if (!wt.Wait(ms)) throw new System.TimeoutException("write");
             int len = BitConverter.ToInt32(ReadExact(4, ms, sw), 0);
             if (len < 0 || len > 64 * 1024 * 1024) throw new IOException("bad reply");
             return ReadExact(len, ms, sw);
@@ -83,7 +83,7 @@ namespace PCRemote
             {
                 int left = ms - (int)sw.ElapsedMilliseconds;
                 var t = pipe.ReadAsync(b, off, n - off);
-                if (left <= 0 || !t.Wait(left)) throw new TimeoutException("no answer in " + ms + " ms");
+                if (left <= 0 || !t.Wait(left)) throw new System.TimeoutException("no answer in " + ms + " ms");
                 if (t.Result == 0) throw new IOException("helper closed the connection");
                 off += t.Result;
             }
