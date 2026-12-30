@@ -21,6 +21,7 @@ PotPlayer → Preferences (F5) → Hotkeys, in the phone app under Settings → 
 ## TV remote (Hisense VIDAA)
 The **TV remote** tile controls a Hisense VIDAA TV straight from the phone over Wi-Fi (the PC isn't needed):
 power, arrows/OK, Home, Back, Menu, volume, channels, playback, numbers, colour keys, inputs and apps.
+**⇄ TV** on the Mouse page opens it, and **⇄ PC** on the remote goes back to the laptop; **Mouse** opens a touchpad for the TV.
 1. Put the phone on the same Wi-Fi as the TV, open **TV remote** and tap your TV.
 2. Type the code the TV shows (only the first time).
 3. Newer VIDAA TVs also need Hisense's certificate: install the free **VIDAA** app from the Play Store, then

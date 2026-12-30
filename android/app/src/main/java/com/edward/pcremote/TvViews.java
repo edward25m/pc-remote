@@ -345,7 +345,7 @@ final class TvViews {
             c.drawCircle(cx, cy, r, ok);
             okText.setTextSize(r * 0.42f);
             c.drawText("OK", cx, cy - (okText.descent() + okText.ascent()) / 2f, okText);
-            float d = (R + r) / 2f + Ui.dp(getContext(), 2), s = Ui.dp(getContext(), 26);
+            float d = (R + r) / 2f + Ui.dp(getContext(), 2), s = Math.max(Ui.dp(getContext(), 26), R * 0.24f);
             ink.setColor(icon());
             drawIcon(c, "up", cx, cy - d, s, ink);
             drawIcon(c, "down", cx, cy + d, s, ink);

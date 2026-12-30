@@ -18,7 +18,7 @@ import org.json.JSONObject;
 import java.util.List;
 
 /**
- * Full-screen touchpad, for the laptop or (with the ⇄ switch in the top bar) the TV.
+ * Full-screen touchpad, for the laptop or (opened with Mouse on the TV remote) the TV. ⇄ TV in the top bar opens the full TV remote.
  *  Top bar: back · title · ⇄ TV / ⇄ PC · Bluetooth (laptop speaker, or the TV's Bluetooth steps on the TV side).
  *  Two short rows with the arrow keys on the right:
  *    laptop: media keys / PotPlayer subtitle buttons; top-right ⌘ opens the shortcut strip (subtitle search there while PotPlayer is open)
@@ -189,15 +189,20 @@ public class TouchpadActivity extends BaseActivity implements TvConn.Listener {
 
     // ---------------- laptop ⇄ TV ----------------
 
+    /** ⇄ TV opens the full TV remote in place of this page; ⇄ PC (from the TV touchpad) comes back to the laptop. */
     private void setMode(boolean toTv) {
-        if (toTv && !TvConn.hasTv(this)) { startActivity(new Intent(this, TvSetupActivity.class).putExtra("first", true)); return; }
         touch.release();
         tvPad.release();
         if (kb.isShown()) kb.hide();
-        tvMode = toTv;
-        needsConnection = !toTv;
-        if (toTv && tv.state == TvConn.IDLE) tv.connect();
-        if (!toTv && !conn.isConnected()) Ui.toast(this, "Not connected to the laptop");
+        if (toTv) {
+            startActivity(new Intent(this, TvActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+            finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
+        tvMode = false;
+        needsConnection = true;
+        if (!conn.isConnected()) Ui.toast(this, "Not connected to the laptop");
         layoutParts();
     }
 

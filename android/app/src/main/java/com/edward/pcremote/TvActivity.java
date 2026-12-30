@@ -13,7 +13,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.EditText;
-import android.widget.GridLayout;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -48,13 +48,13 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         if (!TvConn.hasTv(this)) {
             startActivity(new Intent(this, TvSetupActivity.class).putExtra("first", true));
         }
-        // fits on one screen: no scrolling (the d-pad shrinks a little on short phones)
+        // fits on one screen: no scrolling. The big d-pad comes first; the other keys sit in its corners and between the rockers.
         LinearLayout c = Ui.screen(this, "TV remote", false);
-        Ui.barButton(this, "123", v -> numbers());
+        pcSwitch();
         Ui.barButton(this, "Mouse", v -> startActivity(new Intent(this, TouchpadActivity.class).putExtra("tv", true)));
         Ui.barButton(this, "⋮", v -> menu());
         TvViews.Fire f = this::send;
-        int pad = Ui.dp(this, 16);
+        int pad = Ui.dp(this, 14);
 
         // ---- remote body ----
         LinearLayout body = Ui.vbox(this);
@@ -64,7 +64,7 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         body.setGravity(Gravity.CENTER_HORIZONTAL);
         c.addView(body, Ui.lp(-1, -2));
 
-        // header: name + status, power on the right
+        // header: name + status, the laptop's Bluetooth speaker (one tap to connect / disconnect), power
         LinearLayout head = Ui.hbox(this);
         LinearLayout names = Ui.vbox(this);
         name = Ui.text(this, "", 18, Ui.TEXT);
@@ -73,15 +73,22 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         status = Ui.text(this, "", 13, Ui.MUTED);
         status.setPadding(0, Ui.dp(this, 2), 0, 0);
+        status.setMaxLines(2);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         names.addView(name);
         names.addView(status);
         head.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+        bt = new BtWidget(this);
+        LinearLayout.LayoutParams btl = new LinearLayout.LayoutParams(-2, Ui.dp(this, 40));
+        btl.setMarginStart(Ui.dp(this, 8));
+        btl.setMarginEnd(Ui.dp(this, 8));
+        head.addView(bt.view, btl);
         TvViews.Key power = new TvViews.Key(this, "power", null, null, false, f);
         power.fill = Ui.night ? 0xFF3A1D1D : 0xFFFDE8E8;
         power.fillDown = Ui.night ? 0xFF552626 : 0xFFF9CFCF;
         power.ink = Ui.night ? 0xFFF87171 : 0xFFDC2626;
         power.onTap = this::power;
-        head.addView(power, new LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)));
+        head.addView(power, new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)));
         status.setOnClickListener(v -> { if (tv.state == TvConn.IDLE) tv.connect(); });
         body.addView(head, Ui.lp(-1, -2));
 
@@ -94,51 +101,45 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
         body.addView(hs, Ui.lp(-1, -2));
         fillShortcuts();
 
-        // laptop's Bluetooth speaker: one-tap connect / disconnect
-        body.addView(gap(8));
-        bt = new BtWidget(this, TvViews.key());
-        body.addView(bt.view, Ui.lp(-1, -2));
-
-        // inputs · home · apps
+        // big d-pad, with home · menu above and back · exit below in its corners
         body.addView(gap(12));
-        body.addView(keyRow(64,
-                labelled(tap("input", () -> { if (ready()) { wantSources = true; tv.requestSources(); } }), "Inputs"),
-                labelled(key("home", "KEY_HOME", false), "Home"),
-                labelled(tap("apps", () -> { if (ready()) { wantApps = true; tv.requestApps(); } }), "Apps"),
-                labelled(tap("keyboard", () -> TvType.show(this)), "Type")));
-
-        // d-pad
-        body.addView(gap(12));
-        int size = Math.min(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 100), Ui.dp(this, 260));
+        FrameLayout stage = new FrameLayout(this);
         TvViews.DPad dpad = new TvViews.DPad(this, f);
-        body.addView(dpad, new LinearLayout.LayoutParams(size, size));
+        int start = Ui.dp(this, 260);
+        stage.addView(dpad, new FrameLayout.LayoutParams(start, start, Gravity.CENTER));
+        stage.addView(labelled(key("home", "KEY_HOME", false), "Home", CORNER), new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT));
+        stage.addView(labelled(key("menu", "KEY_MENU", false), "Menu", CORNER), new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.RIGHT));
+        stage.addView(labelled(key("back", "KEY_RETURNS", false), "Back", CORNER), new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.LEFT));
+        stage.addView(labelled(key("exit", "KEY_EXIT", false), "Exit", CORNER), new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.RIGHT));
+        body.addView(stage, Ui.lp(-1, start));
 
-        // back · menu · exit
-        body.addView(gap(10));
-        body.addView(keyRow(56,
-                labelled(key("back", "KEY_RETURNS", false), "Back"),
-                labelled(key("menu", "KEY_MENU", false), "Menu"),
-                labelled(key("exit", "KEY_EXIT", false), "Exit")));
-
-        // volume (left) · mute / info (middle) · channels (right)
-        body.addView(gap(12));
+        // volume (left) · six small keys (middle) · channels (right)
+        body.addView(gap(14));
         LinearLayout rock = Ui.hbox(this);
         rock.setGravity(Gravity.CENTER);
-        int rw = Ui.dp(this, 68), rh = Ui.dp(this, 146);
+        int rw = Ui.dp(this, 64), rh = Ui.dp(this, 150);
         volRocker = new TvViews.Rocker(this, "VOL", "plus", "KEY_VOLUMEUP", "minus", "KEY_VOLUMEDOWN", f);
         rock.addView(volRocker, new LinearLayout.LayoutParams(rw, rh));
         LinearLayout mid = Ui.vbox(this);
         mid.setGravity(Gravity.CENTER);
-        mid.addView(labelled(key("mute", "KEY_MUTE", false), "Mute"));
+        mid.addView(keyRow(MID,
+                labelled(tap("input", () -> { if (ready()) { wantSources = true; tv.requestSources(); } }), "Inputs", MID),
+                labelled(tap("apps", () -> { if (ready()) { wantApps = true; tv.requestApps(); } }), "Apps", MID),
+                labelled(tap("keyboard", () -> TvType.show(this)), "Type", MID)), Ui.lp(-1, -2));
         mid.addView(gap(10));
-        mid.addView(labelled(key("info", "KEY_INFO", false), "Info"));
+        TvViews.Key nums = new TvViews.Key(this, null, "123", null, false, f);
+        nums.onTap = this::numbers;
+        mid.addView(keyRow(MID,
+                labelled(key("mute", "KEY_MUTE", false), "Mute", MID),
+                labelled(key("info", "KEY_INFO", false), "Info", MID),
+                labelled(nums, "Numbers", MID)), Ui.lp(-1, -2));
         rock.addView(mid, new LinearLayout.LayoutParams(0, -2, 1));
         TvViews.Rocker ch = new TvViews.Rocker(this, "CH", "up", "KEY_CHANNELUP", "down", "KEY_CHANNELDOWN", f);
         rock.addView(ch, new LinearLayout.LayoutParams(rw, rh));
         body.addView(rock, Ui.lp(-1, -2));
 
         // playback strip
-        body.addView(gap(14));
+        body.addView(gap(12));
         LinearLayout play = Ui.hbox(this);
         play.setBackground(Ui.round(this, TvViews.key(), 26));
         int pp = Ui.dp(this, 4);
@@ -148,24 +149,57 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
             TvViews.Key k = new TvViews.Key(this, m[0], null, m[1], false, f);
             k.iconDp = 20;
             k.fill = TvViews.key();
-            play.addView(k, new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1));
+            play.addView(k, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1));
         }
         body.addView(play, Ui.lp(-1, -2));
 
-        int maxDpad = size;
-        c.addOnLayoutChangeListener((v, l, t, rr, bb, ol, ot, or, ob) -> v.post(() -> fitDpad(c, body, dpad, maxDpad)));
+        // re-fit when the screen or anything in the remote changes size (status text, Bluetooth pill…)
+        View.OnLayoutChangeListener fit = (v, l, t, rr, bb, ol, ot, or, ob) -> v.post(() -> fitDpad(c, body, stage, dpad));
+        c.addOnLayoutChangeListener(fit);
+        body.addOnLayoutChangeListener(fit);
     }
 
-    /** Sizes the d-pad so the whole remote fits on the screen without scrolling. */
-    private void fitDpad(LinearLayout c, View body, View dpad, int max) {
+    /** Sizes in dp of the keys around the d-pad and of the small ones between the rockers, and of a caption's height. */
+    private static final int CORNER = 50, MID = 46, CAPTION = 19;
+
+    /** Makes the d-pad as big as fits: clear of the four corner keys, and with the whole remote on one screen. */
+    private void fitDpad(LinearLayout c, View body, View stage, View dpad) {
         int avail = c.getHeight() - c.getPaddingTop() - c.getPaddingBottom();
-        int w = c.getWidth() - c.getPaddingLeft() - c.getPaddingRight();
-        if (avail <= 0 || w <= 0) return;
-        int cur = dpad.getLayoutParams().height;
-        body.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int fixed = body.getMeasuredHeight() - cur;
-        int want = Math.max(Ui.dp(this, 150), Math.min(max, avail - fixed));
-        if (Math.abs(want - cur) > 2) dpad.setLayoutParams(new LinearLayout.LayoutParams(want, want));
+        int bw = c.getWidth() - c.getPaddingLeft() - c.getPaddingRight();
+        if (avail <= 0 || bw <= 0) return;
+        body.measure(View.MeasureSpec.makeMeasureSpec(bw, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int room = avail - (body.getMeasuredHeight() - stage.getLayoutParams().height);
+        int w = bw - body.getPaddingLeft() - body.getPaddingRight();
+        int min = Ui.dp(this, 200), max = Math.min(w, Ui.dp(this, 300));
+        int tall = Math.max(min, Math.min(room, max + Ui.dp(this, 24)));
+        // the lower keys come closest to the circle (their captions push them up)
+        float key = Ui.dp(this, CORNER) / 2f, dx = w / 2f - key, dy = tall / 2f - key - Ui.dp(this, CAPTION);
+        int clear = (int) (2 * (Math.hypot(dx, dy) - key - Ui.dp(this, 5)));
+        int size = Math.max(min, Math.min(Math.min(tall, max), clear));
+        if (Math.abs(tall - stage.getLayoutParams().height) > 2) {
+            stage.getLayoutParams().height = tall;
+            stage.requestLayout();
+        }
+        if (Math.abs(size - dpad.getLayoutParams().height) > 2)
+            dpad.setLayoutParams(new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+    }
+
+    /** The ⇄ PC switch in the top bar, in the same place as ⇄ TV on the Mouse page. */
+    private void pcSwitch() {
+        TextView t = Ui.text(this, "⇄  PC", 14, Ui.TEXT);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+        Ui.setBg(t, Ui.CARD2, 20);
+        t.setContentDescription("Switch to the laptop");
+        t.setOnClickListener(v -> {
+            Ui.haptic(v);
+            if (conn.state == Conn.IDLE && !Watcher.reconnecting()) Ui.toast(this, "Not connected to the laptop"); // the home page looks for it
+            else startActivity(new Intent(this, TouchpadActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+            finish();
+            overridePendingTransition(0, 0);
+        });
+        Ui.bar(this).addView(t, new LinearLayout.LayoutParams(-2, Ui.dp(this, 40)));
     }
 
     /** The number keys and colour keys, in a pop-up so the remote doesn't need to scroll. */
@@ -309,12 +343,24 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
     }
 
     private void menu() {
-        String[] items = {"Choose TV / TV settings", "Enter the code shown on the TV", "Pair again"};
+        String[] items = {"Choose TV / TV settings", "Switch the TV's Bluetooth on / off", "Enter the code shown on the TV", "Pair again"};
         new AlertDialog.Builder(this).setItems(items, (d, w) -> {
             if (w == 0) startActivity(new Intent(this, TvSetupActivity.class));
-            else if (w == 1) { if (ready()) askPin(false); }
-            else if (w == 2) { if (TvConn.hasTv(this)) tv.pairAgain(); }
+            else if (w == 1) tvBluetooth();
+            else if (w == 2) { if (ready()) askPin(false); }
+            else if (w == 3) { if (TvConn.hasTv(this)) tv.pairAgain(); }
         }).show();
+    }
+
+    /** Replays the recorded steps (Settings → TV Bluetooth steps). */
+    private void tvBluetooth() {
+        if (!TvBt.has(this)) {
+            Ui.toast(this, "First show the app how you switch the TV's Bluetooth");
+            startActivity(new Intent(this, TvBtActivity.class));
+        } else if (ready()) {
+            if (TvBt.running()) Ui.toast(this, "Still switching…");
+            else if (TvBt.run(this)) Ui.toast(this, "Switching the TV's Bluetooth…");
+        }
     }
 
     private static JSONArray list(Object data, String... keys) {
@@ -666,14 +712,15 @@ public class TvActivity extends BaseActivity implements TvConn.Listener {
     }
 
     /** A round key with a small caption underneath. */
-    private LinearLayout labelled(TvViews.Key k, String caption) {
+    private LinearLayout labelled(TvViews.Key k, String caption, int sizeDp) {
         LinearLayout l = Ui.vbox(this);
         l.setGravity(Gravity.CENTER_HORIZONTAL);
-        int s = Ui.dp(this, 56);
+        int s = Ui.dp(this, sizeDp);
         l.addView(k, new LinearLayout.LayoutParams(s, s));
         TextView t = Ui.text(this, caption, 11, Ui.MUTED);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(0, Ui.dp(this, 5), 0, 0);
+        t.setSingleLine(true);
+        t.setPadding(0, Ui.dp(this, 2), 0, 0);
         l.addView(t);
         return l;
     }
