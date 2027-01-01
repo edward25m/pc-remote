@@ -13,7 +13,7 @@ import org.json.JSONObject;
 
 /**
  * Settings → PotPlayer buttons. These only show on the Mouse page while PotPlayer is open on the PC:
- * the subtitle-search button next to the media keys, and a row of subtitle buttons you choose here.
+ * subtitle search and a row of subtitle buttons you choose here. They take the website buttons' place.
  */
 public class PotPlayerActivity extends BaseActivity {
     private static final int MAX = 6;
@@ -34,22 +34,22 @@ public class PotPlayerActivity extends BaseActivity {
 
     private void render() {
         box.removeAllViews();
-        box.addView(Ui.text(this, "These buttons appear on the Mouse page only while PotPlayer is open on the PC, and disappear when it closes. "
+        box.addView(Ui.text(this, "These buttons appear on the Mouse page only while PotPlayer is open on the PC, in place of your website buttons. "
                 + "They press PotPlayer's own shortcuts (PotPlayer is brought to the front first), so they must match "
                 + "PotPlayer → Preferences (F5) → Hotkeys.", 14, Ui.MUTED));
 
         box.addView(Ui.section(this, "Subtitle search button"));
-        box.addView(row("Search subtitles", "Top right of the Mouse page (CC) · shortcut: " + Prefs.potSearch(this),
+        box.addView(row("Search subtitles", "First in the subtitle row (CC) · shortcut: " + Prefs.potSearch(this),
                 () -> editKeys("Subtitle search shortcut", Prefs.potSearch(this), k -> { Prefs.put(this, "pot_search", k); render(); })), lp());
 
         box.addView(Ui.section(this, "Subtitle row"));
         LinearLayout tg = card();
         LinearLayout tr = Ui.hbox(this);
         LinearLayout texts = Ui.vbox(this);
-        TextView t = Ui.text(this, "Show the subtitle row", 16, Ui.TEXT);
+        TextView t = Ui.text(this, "Show subtitle buttons", 16, Ui.TEXT);
         t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         texts.addView(t);
-        texts.addView(Ui.text(this, "The buttons below, in the row under the media keys", 13, Ui.MUTED));
+        texts.addView(Ui.text(this, "Off: your website buttons stay, even while PotPlayer is open", 13, Ui.MUTED));
         tr.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
         Switch sw = new Switch(this);
         sw.setChecked(Prefs.potRow(this));
@@ -90,7 +90,7 @@ public class PotPlayerActivity extends BaseActivity {
         e.setSingleLine(true);
         e.setTextColor(Ui.TEXT);
         e.setHintTextColor(Ui.MUTED);
-        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         e.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         return e;
     }

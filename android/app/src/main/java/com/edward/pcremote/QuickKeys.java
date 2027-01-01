@@ -9,8 +9,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.HorizontalScrollView;
-import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -22,8 +21,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * The always-visible row of handy keys (Alt+Tab, Alt+F4, Win, Esc…). You choose which ones appear
- * in Settings → Quick keys row (or the ✎ at the end of the row).
+ * The handy shortcuts (Alt+Tab, Alt+F4, Win, Esc…) in the pop-up behind the ⌘ button. You choose which ones
+ * appear in Settings → Shortcuts (or ✎ Edit at the end of the pop-up).
  *
  * Alt+Tab and Ctrl+Tab are "switchers": the first tap holds Alt and shows the window switcher, each extra
  * tap moves to the next window (long-press goes back), and Alt is let go automatically a moment after
@@ -180,24 +179,15 @@ public final class QuickKeys {
         if (vks != null) Conn.get().keys(Keys.toArray(vks));
     }
 
-    /**
-     * Builds the shortcut strip: one scrollable line of chips with a ▲ button at the end.
-     * Tapping ▲ opens all your shortcuts as a small grid (▼ folds it back). Call {@link #refresh} to rebuild it.
-     */
-    public static LinearLayout row(Activity a) {
-        LinearLayout strip = Ui.vbox(a);
-        strip.setPadding(0, Ui.dp(a, 8), 0, 0);
-        refresh(a, strip);
-        return strip;
-    }
+    /** Shortcuts you often press a few times in a row: the pop-up stays open for these. */
+    private static final List<String> KEEP_OPEN = Arrays.asList("undo", "redo", "left", "up", "down", "right", "bksp", "del", "tab", "space", "volup", "voldown");
 
-    public static void refresh(Activity a, LinearLayout strip) { refresh(a, strip, true); }
-
-    /** canOpen = false keeps it to one scrolling line with no ▲ (e.g. while the number pad is open below it). */
-    public static void refresh(Activity a, LinearLayout strip, boolean canOpen) {
-        strip.removeAllViews();
-        boolean open = canOpen && Prefs.sp(a).getBoolean("quick_open", false);
-        List<View> chips = new ArrayList<>();
+    /** All your shortcuts in a small pop-up under the ⌘ button. */
+    public static PopupWindow popup(Activity a, View anchor) {
+        PopupWindow[] win = new PopupWindow[1];
+        Flow f = new Flow(a, Ui.dp(a, 8));
+        int p = Ui.dp(a, 12);
+        f.setPadding(p, p, p, p);
         for (String id : selected(a)) {
             Item it = find(a, id);
             if (it == null) continue;
@@ -207,50 +197,23 @@ public final class QuickKeys {
                 // Win / Alt / Ctrl / Shift: tap = press it, hold 0.2 s = keep it down for the next key (Win+R)
                 Hold.modifier(t, mod, 12, () -> run(a, it));
             } else {
-                t.setOnClickListener(v -> { Ui.haptic(v); run(a, it); });
+                t.setOnClickListener(v -> {
+                    Ui.haptic(v);
+                    run(a, it);
+                    if (it.switchMod == 0 && !KEEP_OPEN.contains(it.id)) win[0].dismiss();
+                });
                 if (it.switchMod != 0) t.setOnLongClickListener(v -> { Ui.haptic(v); switchTap(it.switchMod, true); return true; });
             }
-            chips.add(t);
+            f.addView(t);
         }
         TextView edit = chip(a, "✎ Edit");
         edit.setTextColor(Ui.ACCENT_LIGHT);
-        edit.setOnClickListener(v -> a.startActivity(new Intent(a, QuickKeysActivity.class)));
-        chips.add(edit);
-
-        TextView toggle = chip(a, open ? "▼" : "▲");
-        toggle.setTextColor(Ui.ACCENT_LIGHT);
-        toggle.setMinWidth(Ui.dp(a, 48));
-        toggle.setOnClickListener(v -> {
-            Ui.haptic(v);
-            Prefs.put(a, "quick_open", !Prefs.sp(a).getBoolean("quick_open", false));
-            refresh(a, strip, canOpen);
-        });
-
-        if (open) {
-            Flow f = new Flow(a, Ui.dp(a, 8));
-            for (View c : chips) f.addView(c);
-            f.addView(toggle);
-            strip.addView(f, Ui.lp(-1, -2));
-        } else {
-            LinearLayout line = Ui.hbox(a);
-            HorizontalScrollView hs = new HorizontalScrollView(a);
-            hs.setHorizontalScrollBarEnabled(false);
-            LinearLayout r = Ui.hbox(a);
-            for (View c : chips) {
-                LinearLayout.LayoutParams lp = Ui.lp(-2, -2);
-                lp.setMarginEnd(Ui.dp(a, 8));
-                r.addView(c, lp);
-            }
-            hs.addView(r);
-            line.addView(hs, new LinearLayout.LayoutParams(0, -2, 1));
-            if (canOpen) {
-                LinearLayout.LayoutParams tl = Ui.lp(-2, -2);
-                tl.setMarginStart(Ui.dp(a, 4));
-                line.addView(toggle, tl);
-            }
-            strip.addView(line, Ui.lp(-1, -2));
-        }
-        Ui.paintMods(strip);
+        edit.setOnClickListener(v -> { win[0].dismiss(); a.startActivity(new Intent(a, QuickKeysActivity.class)); });
+        f.addView(edit);
+        Ui.paintMods(f);
+        win[0] = Popup.show(a, anchor, f, 340, Gravity.END);
+        win[0].setOnDismissListener(QuickKeys::releaseNow); // closing it picks the window when Alt+Tab-ing
+        return win[0];
     }
 
     private static TextView chip(Activity a, String label) {
@@ -270,7 +233,7 @@ public final class QuickKeys {
         Flow(Context c, int gap) { super(c); this.gap = gap; }
 
         @Override protected void onMeasure(int wSpec, int hSpec) {
-            int max = MeasureSpec.getSize(wSpec);
+            int full = MeasureSpec.getSize(wSpec), max = full - getPaddingLeft() - getPaddingRight();
             int x = 0, y = 0, lineH = 0;
             for (int i = 0; i < getChildCount(); i++) {
                 View c = getChildAt(i);
@@ -280,16 +243,16 @@ public final class QuickKeys {
                 x += w + gap;
                 lineH = Math.max(lineH, h);
             }
-            setMeasuredDimension(max, y + lineH);
+            setMeasuredDimension(full, y + lineH + getPaddingTop() + getPaddingBottom());
         }
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            int max = r - l, x = 0, y = 0, lineH = 0;
+            int max = r - l - getPaddingLeft() - getPaddingRight(), x = 0, y = 0, lineH = 0;
             for (int i = 0; i < getChildCount(); i++) {
                 View c = getChildAt(i);
                 int w = c.getMeasuredWidth(), h = c.getMeasuredHeight();
                 if (x > 0 && x + w > max) { x = 0; y += lineH + gap; lineH = 0; }
-                c.layout(x, y, x + w, y + h);
+                c.layout(getPaddingLeft() + x, getPaddingTop() + y, getPaddingLeft() + x + w, getPaddingTop() + y + h);
                 x += w + gap;
                 lineH = Math.max(lineH, h);
             }

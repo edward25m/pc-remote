@@ -24,12 +24,25 @@ final class IconKey extends View {
     /** Fire when the finger lifts (inside the button) instead of on touch-down: for Back and similar. */
     boolean fireOnUp;
     Runnable onTap;
+    /** Held for a moment (use with {@link #fireOnUp}, so holding doesn't also tap). */
+    Runnable onHold;
+    /** Draw a circle in the middle instead of filling the whole button. */
+    boolean circle;
+    /** A picture to show instead of the icon or text. */
+    android.graphics.Bitmap img;
 
     private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pic = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private Paint fg;
     private final RectF box = new RectF();
     private final Handler h = new Handler(Looper.getMainLooper());
     private Runnable rep;
+    private final Runnable hold = () -> {
+        setPressed(false); // so lifting the finger doesn't tap as well
+        invalidate();
+        Ui.haptic(this);
+        onHold.run();
+    };
 
     IconKey(Context c, String icon, String text) {
         super(c);
@@ -64,8 +77,15 @@ final class IconKey extends View {
         bg.setColor(isPressed() ? fillDown : fill);
         float r = Math.min(Ui.dp(getContext(), radiusDp), Math.min(w, hh) / 2f);
         box.set(0, 0, w, hh);
+        if (circle) {
+            r = Math.min(w, hh) / 2f;
+            box.set(w / 2f - r, hh / 2f - r, w / 2f + r, hh / 2f + r);
+        }
         if ((bg.getColor() >>> 24) > 0) c.drawRoundRect(box, r, r, bg);
-        if (icon != null) {
+        if (img != null) {
+            float s = Math.min(w, hh) * 0.29f;
+            c.drawBitmap(img, null, new RectF(w / 2f - s, hh / 2f - s, w / 2f + s, hh / 2f + s), pic);
+        } else if (icon != null) {
             if (fg == null) fg = TvViews.strokePaint(getContext(), ink, strokeDp);
             fg.setColor(ink);
             float s = Math.min(Ui.dp(getContext(), iconDp), Math.min(w, hh) * 0.8f);
@@ -86,6 +106,7 @@ final class IconKey extends View {
             case MotionEvent.ACTION_DOWN:
                 setPressed(true);
                 invalidate();
+                if (onHold != null) h.postDelayed(hold, 450);
                 if (onTap != null && !fireOnUp) {
                     Ui.haptic(this);
                     onTap.run();
@@ -113,6 +134,7 @@ final class IconKey extends View {
     private void stop() {
         if (rep != null) h.removeCallbacks(rep);
         rep = null;
+        h.removeCallbacks(hold);
     }
 
     @Override protected void onDetachedFromWindow() {

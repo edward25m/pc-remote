@@ -78,8 +78,26 @@ public final class Prefs {
         sp(c).edit().putString("notif_bar", String.join(",", ids)).apply();
     }
 
+    /** Open the phone keyboard by itself when a tap on the Mouse page lands in a text box on the PC. */
+    public static boolean autoKeyboard(Context c) { return sp(c).getBoolean("auto_keyboard", true); }
+
+    // ---- website buttons (Mouse page, while PotPlayer is closed) ----
+    /** [{label, url, img}] */
+    public static JSONArray sites(Context c) {
+        String s = sp(c).getString("sites", null);
+        try {
+            if (s != null) return new JSONArray(s);
+            return new JSONArray()
+                    .put(new JSONObject().put("label", "Sportika").put("url", "https://sportika.net"))
+                    .put(new JSONObject().put("label", "Cinejoy").put("url", "https://cinejoy.pk"))
+                    .put(new JSONObject().put("label", "MKVBase").put("url", "https://mkvbase.site/"));
+        } catch (Exception e) { return new JSONArray(); }
+    }
+
+    public static void setSites(Context c, JSONArray a) { sp(c).edit().putString("sites", a.toString()).apply(); }
+
     // ---- PotPlayer buttons (shown on the Mouse page only while PotPlayer is open on the PC) ----
-    /** The subtitle-search button next to the media keys: PotPlayer's own shortcut for it. */
+    /** The subtitle-search button at the start of the subtitle row: PotPlayer's own shortcut for it. */
     public static String potSearch(Context c) { return sp(c).getString("pot_search", "s"); }
     public static boolean potRow(Context c) { return sp(c).getBoolean("pot_row", true); }
 

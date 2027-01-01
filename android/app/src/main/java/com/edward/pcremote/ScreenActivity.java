@@ -26,7 +26,7 @@ public class ScreenActivity extends BaseActivity {
 
     private ScreenView view;
     private KeyboardBar kb;
-    private LinearLayout quick;
+    private android.widget.PopupWindow shortcuts;
     private TextView fps, qBtn;
     private int q;
     private int frames;
@@ -62,6 +62,15 @@ public class ScreenActivity extends BaseActivity {
         back.setContentDescription("Back");
         bar.addView(back, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
         bar.addView(barBtn("⌨", v -> kb.toggle()));
+        IconKey cmd = new IconKey(this, "cmd", null);
+        cmd.fill = 0;
+        cmd.fillDown = 0x33FFFFFF;
+        cmd.ink = Ui.WHITE;
+        cmd.iconDp = 22;
+        cmd.fireOnUp = true;
+        cmd.onTap = () -> shortcuts = QuickKeys.popup(this, cmd);
+        cmd.setContentDescription("Shortcuts");
+        bar.addView(cmd, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 40)));
         qBtn = barBtn("Quality: " + QNAME[q], v -> cycleQuality());
         bar.addView(qBtn);
         bar.addView(barBtn("Right-click", v -> { view.rightNext = true; Ui.toast(this, "Tap where you want to right-click"); }));
@@ -71,10 +80,6 @@ public class ScreenActivity extends BaseActivity {
         stage.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
-        quick = QuickKeys.row(this);
-        quick.setBackgroundColor(0xFF0B1220);
-        quick.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
-        root.addView(quick, Ui.lp(-1, -2));
         root.addView(kb.keysView, Ui.lp(-1, -2));
         setContentView(root);
 
@@ -106,7 +111,6 @@ public class ScreenActivity extends BaseActivity {
 
     @Override protected void onResume() {
         super.onResume();
-        QuickKeys.refresh(this, quick);
         conn.frameSink = jpeg -> {
             Bitmap bm = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
             conn.send(Conn.msg("fr")); // ask for the next picture straight away
@@ -134,6 +138,11 @@ public class ScreenActivity extends BaseActivity {
     @Override protected void onDestroy() {
         h.removeCallbacksAndMessages(null);
         super.onDestroy();
+    }
+
+    @Override public void onMods() {
+        super.onMods();
+        if (shortcuts != null) Ui.paintMods(shortcuts.getContentView());
     }
 
     @Override public void onBackPressed() {

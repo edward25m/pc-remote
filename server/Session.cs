@@ -112,7 +112,7 @@ namespace PCRemote
             finally { Kill(); }
         }
 
-        static readonly HashSet<string> Slow = new HashSet<string> { "ls", "open", "run", "run_app", "power", "stream", "clip", "mkdir", "ren", "pot_q", "pot_keys" };
+        static readonly HashSet<string> Slow = new HashSet<string> { "ls", "open", "run", "run_app", "power", "stream", "clip", "mkdir", "ren", "pot_q", "pot_keys", "site", "site_icon" };
 
         void SafeHandle(Dictionary<string, object> m)
         {
@@ -192,7 +192,7 @@ namespace PCRemote
             Authorized = true;
             var b = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
             SendSafe(M("welcome", "id", Config.Data.Id, "name", Config.Data.Name, "ver", Program.Version,
-                "bt", Server.BtAddress, "sw", b.Width, "sh", b.Height, "transport", Transport));
+                "bt", Server.BtAddress, "sw", b.Width, "sh", b.Height, "transport", Transport, "sites", true));
             Program.Tray.Connected(DeviceName, Transport);
             ThreadPool.QueueUserWorkItem(_ => SendSafe(M("pot", "on", PotPlayer.Refresh())));
         }
@@ -212,6 +212,13 @@ namespace PCRemote
                 case "keys": WarnIfBlocked(); Input.Combo(m.A("vks").Select(x => Convert.ToInt32(x)).ToList()); break;
                 case "kd": Input.KeyDown(m.I("vk")); break;
                 case "ku": Input.KeyUp(m.I("vk")); break;
+
+                // ---- was that tap in a text box? (the phone's keyboard opens by itself) ----
+                case "tf_q": TextFocus.Ask(this); break;
+
+                // ---- website buttons ----
+                case "site": Sites.Open(m.S("url")); break;
+                case "site_icon": SendSafe(M("site_icon", "url", m.S("url"), "png", Sites.Logo(m.S("url")))); break;
 
                 // ---- PotPlayer (subtitle buttons) ----
                 case "pot_q": SendSafe(M("pot", "on", PotPlayer.Refresh())); break;

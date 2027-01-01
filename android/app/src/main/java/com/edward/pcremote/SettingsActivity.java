@@ -38,12 +38,16 @@ public class SettingsActivity extends BaseActivity {
         box.addView(toggle("Open Mouse & keyboard straight away", "When you open the app, go to the touchpad as soon as it's connected",
                 Prefs.sp(this).getBoolean("auto_mouse", true), on -> Prefs.put(this, "auto_mouse", on)), lp());
 
-        box.addView(Ui.section(this, "Quick keys row"));
-        box.addView(link("Choose quick keys", "The shortcut strip on the Mouse and Screen pages (open it with the ⌘ button, top right of the Mouse page): Alt+Tab, Alt+F4, Win, copy/paste… or make your own",
+        box.addView(Ui.section(this, "Keyboard"));
+        box.addView(toggle("Open the keyboard by itself", "When you tap a text box on the laptop from the Mouse page. It closes when you tap outside the box or press Enter.",
+                Prefs.autoKeyboard(this), on -> Prefs.put(this, "auto_keyboard", on)), lp());
+
+        box.addView(Ui.section(this, "Shortcuts"));
+        box.addView(link("Choose shortcuts", "What the ⌘ button opens on the Mouse and Screen pages: Alt+Tab, Alt+F4, Win, copy/paste… or make your own",
                 () -> startActivity(new Intent(this, QuickKeysActivity.class))), lp());
 
         box.addView(Ui.section(this, "PotPlayer"));
-        box.addView(link("PotPlayer buttons", "Subtitle search next to the media keys and a subtitle row (on/off, slower, faster) on the Mouse page. The row is always there; subtitle search takes the ⌘ spot while PotPlayer is open. Turn the row on or off and change the keys here.",
+        box.addView(link("PotPlayer buttons", "Subtitle search, on/off, slower and faster on the Mouse page while PotPlayer is open, in place of your website buttons. Turn them on or off and change the keys here.",
                 () -> startActivity(new Intent(this, PotPlayerActivity.class))), lp());
 
         box.addView(Ui.section(this, "TV"));

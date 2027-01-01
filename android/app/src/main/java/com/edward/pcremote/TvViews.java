@@ -233,6 +233,71 @@ final class TvViews {
                 path.lineTo(l + 18 * u, t + 14 * u); path.close();
                 c.drawPath(path, p);
                 break;
+            case "lock":
+                c.drawRoundRect(new RectF(l + 5 * u, t + 10.5f * u, l + 19 * u, t + 20.5f * u), 2.8f * u, 2.8f * u, p);
+                path.moveTo(l + 8 * u, t + 10.5f * u); path.lineTo(l + 8 * u, t + 7.5f * u);
+                path.cubicTo(l + 8 * u, t + 2.2f * u, l + 16 * u, t + 2.2f * u, l + 16 * u, t + 7.5f * u);
+                path.lineTo(l + 16 * u, t + 10.5f * u);
+                c.drawPath(path, p);
+                c.drawLine(cx, t + 14.6f * u, cx, t + 16.6f * u, p);
+                break;
+            case "moon":
+                path.moveTo(l + 20.5f * u, t + 13.5f * u);
+                path.cubicTo(l + 14.5f * u, t + 16.5f * u, l + 7.5f * u, t + 10.5f * u, l + 10.5f * u, t + 3.5f * u);
+                path.cubicTo(l + 3.5f * u, t + 5 * u, l + 1 * u, t + 13.5f * u, l + 6 * u, t + 18 * u);
+                path.cubicTo(l + 11 * u, t + 22.5f * u, l + 19 * u, t + 20 * u, l + 20.5f * u, t + 13.5f * u);
+                path.close();
+                c.drawPath(path, p);
+                break;
+            case "restart":
+                c.drawArc(new RectF(l + 3.5f * u, t + 3.5f * u, l + 20.5f * u, t + 20.5f * u), 10, 305, false, p);
+                path.moveTo(l + 20.5f * u, t + 3.5f * u); path.lineTo(l + 20.5f * u, t + 8.3f * u); path.lineTo(l + 15.7f * u, t + 8.3f * u);
+                path.moveTo(l + 18 * u, t + 6 * u); path.lineTo(l + 20.5f * u, t + 8.3f * u);
+                c.drawPath(path, p);
+                break;
+            case "signout":
+                path.moveTo(l + 9.5f * u, t + 20.5f * u); path.lineTo(l + 6 * u, t + 20.5f * u);
+                path.quadTo(l + 3.5f * u, t + 20.5f * u, l + 3.5f * u, t + 18 * u); path.lineTo(l + 3.5f * u, t + 6 * u);
+                path.quadTo(l + 3.5f * u, t + 3.5f * u, l + 6 * u, t + 3.5f * u); path.lineTo(l + 9.5f * u, t + 3.5f * u);
+                path.moveTo(l + 16 * u, t + 7.5f * u); path.lineTo(l + 20.5f * u, cy); path.lineTo(l + 16 * u, t + 16.5f * u);
+                path.moveTo(l + 20.5f * u, cy); path.lineTo(l + 9.5f * u, cy);
+                c.drawPath(path, p);
+                break;
+            case "snow": // snowflake: hibernate
+                c.save();
+                for (int i = 0; i < 6; i++) {
+                    c.drawLine(cx, cy, cx, t + 2.5f * u, p);
+                    c.drawLine(cx, t + 6.5f * u, cx - 2.6f * u, t + 4 * u, p);
+                    c.drawLine(cx, t + 6.5f * u, cx + 2.6f * u, t + 4 * u, p);
+                    c.rotate(60, cx, cy);
+                }
+                c.restore();
+                break;
+            case "screen_off":
+                c.drawRoundRect(new RectF(l + 2.5f * u, t + 4 * u, l + 21.5f * u, t + 16.5f * u), 2.2f * u, 2.2f * u, p);
+                c.drawLine(l + 8 * u, t + 20.5f * u, l + 16 * u, t + 20.5f * u, p);
+                c.drawLine(l + 9.7f * u, t + 7.9f * u, l + 14.3f * u, t + 12.6f * u, p);
+                c.drawLine(l + 14.3f * u, t + 7.9f * u, l + 9.7f * u, t + 12.6f * u, p);
+                break;
+            case "cancel":
+                c.drawCircle(cx, cy, 9 * u, p);
+                c.drawLine(l + 9 * u, t + 9 * u, l + 15 * u, t + 15 * u, p);
+                c.drawLine(l + 15 * u, t + 9 * u, l + 9 * u, t + 15 * u, p);
+                break;
+            case "pencil":
+                path.moveTo(l + 4 * u, t + 20 * u); path.lineTo(l + 5 * u, t + 15.5f * u); path.lineTo(l + 16.5f * u, t + 4 * u);
+                path.lineTo(l + 20 * u, t + 7.5f * u); path.lineTo(l + 8.5f * u, t + 19 * u); path.close();
+                path.moveTo(l + 13.5f * u, t + 7 * u); path.lineTo(l + 17 * u, t + 10.5f * u);
+                c.drawPath(path, p);
+                break;
+            case "trash":
+                c.drawLine(l + 4 * u, t + 6.5f * u, l + 20 * u, t + 6.5f * u, p);
+                path.moveTo(l + 9 * u, t + 6.5f * u); path.lineTo(l + 9 * u, t + 3.5f * u); path.lineTo(l + 15 * u, t + 3.5f * u); path.lineTo(l + 15 * u, t + 6.5f * u);
+                path.moveTo(l + 6 * u, t + 6.5f * u); path.lineTo(l + 7 * u, t + 20.5f * u); path.lineTo(l + 17 * u, t + 20.5f * u); path.lineTo(l + 18 * u, t + 6.5f * u);
+                c.drawPath(path, p);
+                c.drawLine(l + 10.2f * u, t + 10.5f * u, l + 10.2f * u, t + 16.5f * u, p);
+                c.drawLine(l + 13.8f * u, t + 10.5f * u, l + 13.8f * u, t + 16.5f * u, p);
+                break;
             case "plus":
                 c.drawLine(cx - 6 * u, cy, cx + 6 * u, cy, p);
                 c.drawLine(cx, cy - 6 * u, cx, cy + 6 * u, p);

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace PCRemote
@@ -11,15 +10,6 @@ namespace PCRemote
     /// and sends PotPlayer's own shortcuts to it (bringing it to the front first).
     static class PotPlayer
     {
-        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
-        [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
-        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
-        [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
-        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
-        [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
-        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
-
         static readonly object gate = new object();
         static bool open;
 
@@ -77,16 +67,7 @@ namespace PCRemote
             IntPtr h = Window();
             if (h == IntPtr.Zero) { Refresh(); return false; }
             if (vks == null || vks.Count == 0) return true;
-            if (GetForegroundWindow() != h)
-            {
-                if (IsIconic(h)) ShowWindow(h, 9 /*SW_RESTORE*/);
-                IntPtr fg = GetForegroundWindow();
-                uint fgThread = fg == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fg, IntPtr.Zero), me = GetCurrentThreadId();
-                bool attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);
-                try { BringWindowToTop(h); SetForegroundWindow(h); }
-                finally { if (attached) AttachThreadInput(me, fgThread, false); }
-                Thread.Sleep(120); // let PotPlayer take the keyboard before the keys arrive
-            }
+            if (Win.ToFront(h)) Thread.Sleep(120); // let PotPlayer take the keyboard before the keys arrive
             Input.Combo(vks);
             return true;
         }

@@ -12,6 +12,9 @@ import android.view.View;
  * Tap and hold = pick up (drag) · tap again = drop.
  */
 final class PadTouch {
+    /** Told after a normal one-finger tap (left click) was sent. */
+    Runnable onLeftTap;
+
     interface HoldListener { void onHolding(boolean on); }
 
     private final Context ctx;
@@ -100,6 +103,7 @@ final class PadTouch {
                 } else if (!holding && tap) {
                     Conn.get().click(maxFingers >= 3 ? "m" : maxFingers == 2 ? "r" : "l", "click");
                     Ui.haptic(pad);
+                    if (maxFingers == 1 && onLeftTap != null) onLeftTap.run();
                 }
                 break;
             }

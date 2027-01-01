@@ -64,6 +64,8 @@ public final class Conn {
     public volatile String transport = "";
     public volatile int screenW = 1920, screenH = 1080;
     public volatile String pcVersion = "";
+    /** The PC program knows the website buttons (older versions don't). */
+    public volatile boolean pcSites;
     /** What the connection is doing right now, shown on the home screen while connecting. */
     public volatile String stage = "";
     public volatile FrameSink frameSink;
@@ -256,6 +258,7 @@ public final class Conn {
                 screenW = m.optInt("sw", 1920);
                 screenH = m.optInt("sh", 1080);
                 pcVersion = m.optString("ver");
+                pcSites = m.optBoolean("sites");
                 setState(CONNECTED);
                 lockWifi(true);
                 main.post(() -> {
