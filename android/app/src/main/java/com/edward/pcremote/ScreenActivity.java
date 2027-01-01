@@ -222,6 +222,7 @@ public class ScreenActivity extends BaseActivity {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     QuickKeys.releaseNow();
+                    conn.touching();
                     downX = lastX = e.getX(); downY = lastY = e.getY();
                     downT = System.currentTimeMillis();
                     moved = dragging = multi = false;

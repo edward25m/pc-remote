@@ -52,6 +52,7 @@ final class PadTouch {
     void onTouch(MotionEvent e) {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                Conn.get().touching();
                 QuickKeys.releaseNow(); // touching the pad picks the window when Alt+Tab-ing
                 lastX = e.getX(); lastY = e.getY();
                 downTime = System.currentTimeMillis();

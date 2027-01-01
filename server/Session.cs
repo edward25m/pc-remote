@@ -38,9 +38,12 @@ namespace PCRemote
             Transport = transport;
             this.localIp = localIp;
             this.close = close;
+            if (transport == "bluetooth") glide = new Glide();
         }
 
-        public void Start() => new Thread(Run) { IsBackground = true, Name = "session" }.Start();
+        readonly Glide glide; // Bluetooth only
+
+        public void Start() => new Thread(Run) { IsBackground = true, Name = "session", Priority = ThreadPriority.AboveNormal }.Start();
 
         public void SendSafe(object o)
         {
@@ -58,6 +61,7 @@ namespace PCRemote
         {
             if (!alive) return;
             alive = false;
+            glide?.Stop();
             screenOn = false;
             try { frameRequests.Release(); } catch { }
             try { close(); } catch { }
@@ -140,6 +144,15 @@ namespace PCRemote
 
         void FastInput(byte[] p)
         {
+            // Numbered messages (Bluetooth) are confirmed straight away, so the phone knows it can send the next one.
+            int seqAt = p[0] == 5 ? 1 : p[0] == 3 ? -1 : 5;
+            if (seqAt > 0 && p.Length > seqAt) io.Send(FrameIO.INPUT, p, seqAt, 1);
+            if (p[0] == 5) return; // only keeps the Bluetooth link awake
+            if (glide != null)
+            {
+                if (p[0] == 1 && p.Length >= 5) { WarnIfBlocked(); glide.Add(S16(p, 1), S16(p, 3)); return; }
+                glide.Flush(); // clicks and scrolls happen where the pointer was heading
+            }
             WarnIfBlocked();
             switch (p[0])
             {
@@ -192,7 +205,7 @@ namespace PCRemote
             Authorized = true;
             var b = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
             SendSafe(M("welcome", "id", Config.Data.Id, "name", Config.Data.Name, "ver", Program.Version,
-                "bt", Server.BtAddress, "sw", b.Width, "sh", b.Height, "transport", Transport, "sites", true));
+                "bt", Server.BtAddress, "sw", b.Width, "sh", b.Height, "transport", Transport, "sites", true, "iack", true));
             Program.Tray.Connected(DeviceName, Transport);
             ThreadPool.QueueUserWorkItem(_ => SendSafe(M("pot", "on", PotPlayer.Refresh())));
         }

@@ -80,7 +80,7 @@ public final class Conn {
     private final Handler watch;
 
     private Conn() {
-        HandlerThread t = new HandlerThread("conn-writer");
+        HandlerThread t = new HandlerThread("conn-writer", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
         t.start();
         writer = new Handler(t.getLooper());
         // The "is the PC still there?" check runs on its own thread, so a stuck network write can't freeze it.
@@ -228,6 +228,7 @@ public final class Conn {
                 case JSON: onJson(new JSONObject(new String(p, StandardCharsets.UTF_8))); break;
                 case SCREEN: { FrameSink f = frameSink; if (f != null) f.onFrame(p); break; }
                 case DATA: Transfers.onData(p); break;
+                case INPUT: if (len > 0) onInputAck(p[0]); break;
             }
         }
     }
@@ -259,6 +260,7 @@ public final class Conn {
                 screenH = m.optInt("sh", 1080);
                 pcVersion = m.optString("ver");
                 pcSites = m.optBoolean("sites");
+                resetBtInput(m.optBoolean("iack"));
                 setState(CONNECTED);
                 lockWifi(true);
                 main.post(() -> {
@@ -415,10 +417,110 @@ public final class Conn {
         return new byte[]{(byte) op, (byte) (a >> 8), (byte) a, (byte) (b >> 8), (byte) b};
     }
 
+    // ---- Bluetooth pacing ----
+    // Android accepts Bluetooth data much faster than the radio sends it, so without a limit movements queue up
+    // out of sight and the pointer trails behind. The PC confirms each movement; at most two are on their way at a
+    // time and everything newer is merged into the next one.
+    private static final int BT_WINDOW = 2;
+    private static final long BT_ACK_TIMEOUT = 1000, BT_OLD_PC_GAP = 25, BT_KEEP_AWAKE = 20_000, BT_NUDGE = 200;
+    private boolean absPending, pcAcks;
+    private int btSeq, btAcked;      // last number sent / last number confirmed (0-255, wraps)
+    private long btLastSent, btAwakeUntil;
+    private boolean nudging;
+    private final Runnable btPump = this::pumpBt;
+    private final Runnable btNudge = this::nudgeBt;
+
+    private void resetBtInput(boolean acks) {
+        synchronized (inLock) {
+            pcAcks = acks;
+            btSeq = btAcked = 0;
+            btLastSent = 0;
+            pendDx = pendDy = pendSx = pendSy = 0;
+            absPending = false;
+        }
+    }
+
+    private void pumpSoon() { writer.removeCallbacks(btPump); writer.post(btPump); }
+
+    private void onInputAck(byte seq) {
+        synchronized (inLock) {
+            btAcked = seq & 0xFF;
+            if (!btPending()) return;
+        }
+        pumpSoon();
+    }
+
+    private boolean btPending() { return pendDx != 0 || pendDy != 0 || absPending || pendSx != 0 || pendSy != 0; }
+
+    /** The next merged movement or scroll, numbered so the PC can confirm it. Null if nothing is waiting. */
+    private byte[] nextBtInput() {
+        synchronized (inLock) {
+            byte[] b;
+            if (absPending) {
+                int ix = (int) Math.round(Math.max(0, Math.min(1, absX)) * 65535), iy = (int) Math.round(Math.max(0, Math.min(1, absY)) * 65535);
+                b = new byte[]{2, (byte) (ix >> 8), (byte) ix, (byte) (iy >> 8), (byte) iy};
+                absPending = false;
+            } else if (pendDx != 0 || pendDy != 0) {
+                b = op(1, pendDx, pendDy);
+                pendDx = pendDy = 0;
+            } else if (pendSx != 0 || pendSy != 0) {
+                b = op(4, pendSy, pendSx);
+                pendSx = pendSy = 0;
+            } else return null;
+            return numbered(b);
+        }
+    }
+
+    /** Adds the next number to a message. Call with inLock held. */
+    private byte[] numbered(byte[] b) {
+        byte[] p = java.util.Arrays.copyOf(b, b.length + 1);
+        btSeq = (btSeq + 1) & 0xFF;
+        p[b.length] = (byte) btSeq;
+        btLastSent = android.os.SystemClock.uptimeMillis();
+        return p;
+    }
+
+    private void pumpBt() {
+        while (out != null) {
+            synchronized (inLock) {
+                if (!btPending()) return;
+                long since = android.os.SystemClock.uptimeMillis() - btLastSent, wait = 0;
+                if (!pcAcks) wait = BT_OLD_PC_GAP - since; // older PC program: just don't send too often
+                else if (((btSeq - btAcked) & 0xFF) >= BT_WINDOW) wait = BT_ACK_TIMEOUT - since; // a confirmation wakes us sooner
+                if (wait > 0) { writer.removeCallbacks(btPump); writer.postDelayed(btPump, wait); return; }
+            }
+            byte[] p = nextBtInput();
+            if (p == null || !writeFrame(INPUT, p)) return;
+        }
+    }
+
+    /** A finger touched a pad: wake the Bluetooth link and keep it out of power saving for a while. */
+    public void touching() {
+        if (isWifi() || out == null) return;
+        synchronized (inLock) {
+            btAwakeUntil = android.os.SystemClock.uptimeMillis() + BT_KEEP_AWAKE;
+            if (nudging) return;
+            nudging = true;
+        }
+        writer.post(btNudge);
+    }
+
+    private void nudgeBt() {
+        byte[] p = null;
+        synchronized (inLock) {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (isWifi() || out == null || now > btAwakeUntil) { nudging = false; return; }
+            if (now - btLastSent >= BT_NUDGE - 20 && (!pcAcks || btSeq == btAcked)) p = numbered(new byte[]{5});
+        }
+        if (p != null) writeInput(p);
+        writer.postDelayed(btNudge, BT_NUDGE);
+    }
+
     public void move(int dx, int dy) {
         if ((dx == 0 && dy == 0) || out == null) return;
         synchronized (inLock) {
             pendDx += dx; pendDy += dy;
+            if (!isWifi()) { pumpSoon(); return; }
             if (movePosted) return;
             movePosted = true;
         }
@@ -433,6 +535,7 @@ public final class Conn {
         if (out == null) return;
         synchronized (inLock) {
             absX = x; absY = y;
+            if (!isWifi()) { absPending = true; pumpSoon(); return; }
             if (absPosted) return;
             absPosted = true;
         }
@@ -449,13 +552,17 @@ public final class Conn {
         int bb = "r".equals(b) ? 1 : "m".equals(b) ? 2 : 0;
         int aa = "down".equals(a) ? 1 : "up".equals(a) ? 2 : "dbl".equals(a) ? 3 : 0;
         byte[] p = {3, (byte) bb, (byte) aa};
-        writer.post(() -> writeInput(p));
+        writer.post(() -> {
+            if (!isWifi()) { byte[] q; while ((q = nextBtInput()) != null) writeInput(q); } // the pointer arrives before the click
+            writeInput(p);
+        });
     }
 
     public void scroll(int dy, int dx) {
         if ((dx == 0 && dy == 0) || out == null) return;
         synchronized (inLock) {
             pendSy += dy; pendSx += dx;
+            if (!isWifi()) { pumpSoon(); return; }
             if (scrollPosted) return;
             scrollPosted = true;
         }

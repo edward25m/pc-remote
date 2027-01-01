@@ -25,10 +25,13 @@ namespace PCRemote
         {
             lock (wl)
             {
-                var h = new byte[5];
+                // small messages go out in one piece (one Bluetooth packet instead of two)
+                bool small = len <= 4096;
+                var h = new byte[small ? 5 + len : 5];
                 h[0] = type; h[1] = (byte)(len >> 24); h[2] = (byte)(len >> 16); h[3] = (byte)(len >> 8); h[4] = (byte)len;
-                s.Write(h, 0, 5);
-                if (len > 0) s.Write(data, off, len);
+                if (small && len > 0) Buffer.BlockCopy(data, off, h, 5, len);
+                s.Write(h, 0, h.Length);
+                if (!small) s.Write(data, off, len);
                 s.Flush();
             }
         }
