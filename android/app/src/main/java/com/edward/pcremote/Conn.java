@@ -66,6 +66,7 @@ public final class Conn {
     public volatile String pcVersion = "";
     /** The PC program knows the website buttons (older versions don't). */
     public volatile boolean pcSites;
+    private volatile boolean pcRepeat;
     /** What the connection is doing right now, shown on the home screen while connecting. */
     public volatile String stage = "";
     public volatile FrameSink frameSink;
@@ -261,6 +262,7 @@ public final class Conn {
                 pcVersion = m.optString("ver");
                 pcSites = m.optBoolean("sites");
                 resetBtInput(m.optBoolean("iack"));
+                pcRepeat = m.optBoolean("rep");
                 setState(CONNECTED);
                 lockWifi(true);
                 main.post(() -> {
@@ -419,9 +421,11 @@ public final class Conn {
 
     // ---- Bluetooth pacing ----
     // Android accepts Bluetooth data much faster than the radio sends it, so without a limit movements queue up
-    // out of sight and the pointer trails behind. The PC confirms each movement; at most two are on their way at a
-    // time and everything newer is merged into the next one.
-    private static final int BT_WINDOW = 2;
+    // out of sight and the pointer trails behind. The PC confirms each movement; only a few are on their way at a
+    // time (more when the link answers quickly, fewer when it slows down) and everything newer is merged into the next one.
+    private static final double BT_MIN_WINDOW = 2, BT_MAX_WINDOW = 4;
+    private double btWindow = BT_MIN_WINDOW, btBest = 1000, btUsual; // messages on the way at once; quickest / usual answer in ms
+    private final long[] btSentAt = new long[256];
     private static final long BT_ACK_TIMEOUT = 1000, BT_OLD_PC_GAP = 25, BT_KEEP_AWAKE = 20_000, BT_NUDGE = 200;
     private boolean absPending, pcAcks;
     private int btSeq, btAcked;      // last number sent / last number confirmed (0-255, wraps)
@@ -435,6 +439,9 @@ public final class Conn {
             pcAcks = acks;
             btSeq = btAcked = 0;
             btLastSent = 0;
+            btWindow = BT_MIN_WINDOW;
+            btBest = 1000;
+            btUsual = 0;
             pendDx = pendDy = pendSx = pendSy = 0;
             absPending = false;
         }
@@ -445,6 +452,11 @@ public final class Conn {
     private void onInputAck(byte seq) {
         synchronized (inLock) {
             btAcked = seq & 0xFF;
+            double ms = (System.nanoTime() - btSentAt[btAcked]) / 1e6;
+            btUsual = btUsual == 0 ? ms : btUsual + (ms - btUsual) * 0.1;
+            btBest = Math.min(btBest + 0.1, ms); // creeps up, so it follows a link that changes
+            if (ms < btBest * 1.5 + 4) btWindow = Math.min(BT_MAX_WINDOW, btWindow + 0.1);
+            else btWindow = Math.max(BT_MIN_WINDOW, btWindow - 0.5);
             if (!btPending()) return;
         }
         pumpSoon();
@@ -477,8 +489,12 @@ public final class Conn {
         btSeq = (btSeq + 1) & 0xFF;
         p[b.length] = (byte) btSeq;
         btLastSent = android.os.SystemClock.uptimeMillis();
+        btSentAt[btSeq] = System.nanoTime();
         return p;
     }
+
+    /** How long the PC takes to answer over Bluetooth, in ms (0 = not measured). */
+    public int btDelay() { synchronized (inLock) { return isWifi() || !isConnected() ? 0 : (int) Math.round(btUsual); } }
 
     private void pumpBt() {
         while (out != null) {
@@ -486,7 +502,7 @@ public final class Conn {
                 if (!btPending()) return;
                 long since = android.os.SystemClock.uptimeMillis() - btLastSent, wait = 0;
                 if (!pcAcks) wait = BT_OLD_PC_GAP - since; // older PC program: just don't send too often
-                else if (((btSeq - btAcked) & 0xFF) >= BT_WINDOW) wait = BT_ACK_TIMEOUT - since; // a confirmation wakes us sooner
+                else if (((btSeq - btAcked) & 0xFF) >= (int) btWindow) wait = BT_ACK_TIMEOUT - since; // a confirmation wakes us sooner
                 if (wait > 0) { writer.removeCallbacks(btPump); writer.postDelayed(btPump, wait); return; }
             }
             byte[] p = nextBtInput();
@@ -623,6 +639,15 @@ public final class Conn {
         for (int v : vks) a.put(v);
         send(msg("keys", "vks", a));
     }
+
+    /** Presses one key several times (moving the text cursor, deleting), leaving held keys alone. */
+    public void repeat(int vk, int times) {
+        if (times <= 0) return;
+        if (pcRepeat && times > 1) { send(msg("kr", "vk", vk, "n", times)); return; }
+        for (int i = 0; i < times; i++) keysPlain(vk);
+    }
+
+    public boolean anyHeld() { synchronized (held) { return !held.isEmpty(); } }
 
     public void keyDown(int vk) { send(msg("kd", "vk", vk)); }
     public void keyUp(int vk) { send(msg("ku", "vk", vk)); }

@@ -23,7 +23,7 @@ import android.widget.TextView;
 public class KeyboardBar {
     public final LinearLayout inputView;
     public final HorizontalScrollView keysView;
-    private final EndEditText input;
+    private final CaretEditText input;
     private final Activity a;
     private boolean suppress, shown;
     /** Told when the keyboard opens or closes, so the screen can make room for the touchpad. */
@@ -31,13 +31,13 @@ public class KeyboardBar {
     private OnShown onShown;
     public void setOnShown(OnShown l) { onShown = l; }
 
-    /** An EditText whose cursor always stays at the end, so what you see matches what the PC received. */
-    static final class EndEditText extends EditText {
-        EndEditText(Context c) { super(c); }
+    /** A text box that tells us when its cursor moves (a tap, or sliding on the space bar). */
+    static final class CaretEditText extends EditText {
+        Runnable onCaret;
+        CaretEditText(Context c) { super(c); }
         @Override protected void onSelectionChanged(int start, int end) {
-            int len = length();
-            if (start != len || end != len) { setSelection(len); return; }
             super.onSelectionChanged(start, end);
+            if (onCaret != null) onCaret.run(); // null while the box is being created
         }
     }
 
@@ -49,7 +49,8 @@ public class KeyboardBar {
         inputView.setBackgroundColor(Ui.BAR);
         int p = Ui.dp(a, 8);
         inputView.setPadding(p, p, p, p);
-        input = new EndEditText(a);
+        input = new CaretEditText(a);
+        input.onCaret = this::caretSoon;
         input.setHint("Type here: it goes straight to the PC");
         input.setHorizontallyScrolling(false);
         input.setHintTextColor(Ui.MUTED);
@@ -81,10 +82,17 @@ public class KeyboardBar {
         });
         input.setOnKeyListener((v, code, ev) -> {
             if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
-            if (code == KeyEvent.KEYCODE_DEL && input.length() == 0) { press(Keys.BACK); return true; }
+            boolean oneSpot = input.getSelectionStart() == input.getSelectionEnd();
+            int at = input.getSelectionStart();
+            if (code == KeyEvent.KEYCODE_DEL && oneSpot && at == 0) { press(Keys.BACK); return true; }
+            // past the edge of this box: keep going through the text that's already on the PC
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT && oneSpot && at == 0) { rowKey(Keys.LEFT); return true; }
+            if (code == KeyEvent.KEYCODE_DPAD_RIGHT && oneSpot && at == input.length()) { rowKey(Keys.RIGHT); return true; }
+            if (input.length() == 0 && code == KeyEvent.KEYCODE_DPAD_UP) { rowKey(Keys.UP); return true; }
+            if (input.length() == 0 && code == KeyEvent.KEYCODE_DPAD_DOWN) { rowKey(Keys.DOWN); return true; }
             return false;
         });
-        input.setOnEditorActionListener((v, id, ev) -> { press(Keys.ENTER); appendQuietly("\n"); entered(); return true; });
+        input.setOnEditorActionListener((v, id, ev) -> { enter(); return true; });
 
         // ---- special keys (bottom) ----
         keysView = new HorizontalScrollView(a);
@@ -104,7 +112,7 @@ public class KeyboardBar {
         key(keys, "Tab", Keys.TAB);
         key(keys, "Bksp", Keys.BACK);
         key(keys, "Del", Keys.DEL);
-        keyView(keys, "Enter").setOnClickListener(v -> { Ui.haptic(v); press(Keys.ENTER); entered(); });
+        keyView(keys, "Enter").setOnClickListener(v -> { Ui.haptic(v); enter(); });
         key(keys, "←", Keys.LEFT);
         key(keys, "↑", Keys.UP);
         key(keys, "↓", Keys.DOWN);
@@ -133,23 +141,103 @@ public class KeyboardBar {
 
     private boolean imeWasVisible;
 
-    /** What the PC has been sent so far from the box. */
+    /** What the PC has been sent so far from the box, and where the PC's text cursor is in it. */
     private String sent = "";
+    private int pcAt;
+
+    private final Runnable caret = this::syncCaret;
+
+    /** The cursor moved in the box. Waits a moment, so a slide on the space bar goes out as a few bigger steps. */
+    private void caretSoon() {
+        if (suppress) return;
+        input.removeCallbacks(caret);
+        input.postDelayed(caret, 30);
+    }
+
+    /** Puts the PC's text cursor where it is in the box. */
+    private void syncCaret() {
+        input.removeCallbacks(caret);
+        int s = input.getSelectionStart();
+        if (s < 0 || s != input.getSelectionEnd() || s > sent.length()) return;
+        moveTo(s);
+    }
+
+    private void moveTo(int to) {
+        if (to == pcAt) return;
+        int n = letters(sent, Math.min(to, pcAt), Math.max(to, pcAt));
+        Conn.get().repeat(to < pcAt ? Keys.LEFT : Keys.RIGHT, n);
+        pcAt = to;
+    }
+
+    /** How many arrow presses it takes to get from one place to another (an emoji is one). */
+    static int letters(String s, int from, int to) {
+        java.text.BreakIterator it = java.text.BreakIterator.getCharacterInstance();
+        it.setText(s);
+        int n = 0;
+        for (int i = from; i < to && i != java.text.BreakIterator.DONE; i = it.following(i)) n++;
+        return n;
+    }
+
+    /** The PC's cursor was put somewhere else (a click): start afresh here. */
+    public void cursorMoved() { if (shown && input.length() > 0) clearField(); }
+
+    private void enter() {
+        if (input.length() == 0 || Conn.get().anyHeld()) { press(Keys.ENTER); entered(); return; }
+        replace(input.getSelectionStart(), input.getSelectionEnd(), "\n");
+    }
+
+    /** Changes the box; the change then goes to the PC like typing does. */
+    private void replace(int from, int to, String s) { input.getText().replace(Math.min(from, to), Math.max(from, to), s); }
+
+    /** A key from the row above the phone keyboard. Arrows and deleting work in the box while it has text. */
+    private void rowKey(int vk) {
+        int s = Math.min(input.getSelectionStart(), input.getSelectionEnd()), e = Math.max(input.getSelectionStart(), input.getSelectionEnd());
+        String t = input.getText().toString();
+        if (!Conn.get().anyHeld() && s >= 0 && !t.isEmpty()) {
+            java.text.BreakIterator it = java.text.BreakIterator.getCharacterInstance();
+            it.setText(t);
+            int prev = s > 0 ? it.preceding(s) : -1, next = e < t.length() ? it.following(e) : -1;
+            if (vk == Keys.LEFT && (s != e || prev >= 0)) { input.setSelection(s != e ? s : prev); return; }
+            if (vk == Keys.RIGHT && (s != e || next >= 0)) { input.setSelection(s != e ? e : next); return; }
+            if (vk == Keys.BACK && (s != e || prev >= 0)) { replace(s != e ? s : prev, e, ""); return; }
+            if (vk == Keys.DEL && (s != e || next >= 0)) { replace(s, s != e ? e : next, ""); return; }
+        }
+        boolean moves = vk == Keys.LEFT || vk == Keys.RIGHT || vk == Keys.UP || vk == Keys.DOWN || vk == Keys.HOME || vk == Keys.END
+                || vk == Keys.PGUP || vk == Keys.PGDN || vk == Keys.TAB || Conn.get().anyHeld();
+        press(vk);
+        if (moves) clearField(); // we no longer know where the PC's cursor is in this text
+    }
 
     /**
      * Sends what changed. Keyboards often replace the whole word for each letter (and when they correct it),
      * so only the part that's really different is deleted and typed again.
      */
     private void sync(String now) {
-        int same = 0, max = Math.min(sent.length(), now.length());
-        while (same < max && sent.charAt(same) == now.charAt(same)) same++;
-        if (same > 0 && Character.isHighSurrogate(now.charAt(same - 1))) same--; // never split an emoji
-        int del = sent.codePointCount(same, sent.length());
-        String add = now.substring(same);
+        int[] d = diff(sent, now, pcAt);
+        int same = d[0], end = d[1];
+        String add = now.substring(same, now.length() - (sent.length() - end));
+        if (same == end && add.isEmpty()) return;
+        boolean combo = Conn.get().anyHeld();
+        if (combo && add.isEmpty()) { Conn.get().keys(Keys.BACK); input.post(this::clearField); return; } // Ctrl+Backspace…
+        moveTo(end);
+        Conn.get().repeat(Keys.BACK, sent.codePointCount(same, end));
         sent = now;
-        for (int i = 0; i < del; i++) Conn.get().keys(Keys.BACK);
-        if (!add.isEmpty()) typed(add);
+        pcAt = same + add.length();
+        if (add.equals("\n") && combo) press(Keys.ENTER);
+        else if (!add.isEmpty()) typed(add);
+        if (combo) input.post(this::clearField); // that was a shortcut (Ctrl+A…), not text
+        else caretSoon();
         if (add.contains("\n")) entered();
+    }
+
+    /** Which part of the old text was replaced: {start, end}. Prefers a change right at the cursor. */
+    static int[] diff(String old, String now, int at) {
+        int max = Math.min(old.length(), now.length()), same = 0, tail = 0;
+        while (same < max && same < at && old.charAt(same) == now.charAt(same)) same++;
+        if (same > 0 && Character.isHighSurrogate(now.charAt(same - 1))) same--; // never split an emoji
+        while (tail < max - same && old.charAt(old.length() - 1 - tail) == now.charAt(now.length() - 1 - tail)) tail++;
+        if (tail > 0 && Character.isLowSurrogate(now.charAt(now.length() - tail))) tail--;
+        return new int[]{same, old.length() - tail};
     }
 
     // ---- opened by itself (a tap landed in a text box on the PC) ----
@@ -177,10 +265,9 @@ public class KeyboardBar {
     private void typed(String s) { Conn.get().text(s); }
 
     /** Presses a key together with any held Win / Alt / Ctrl / Shift (which are then let go). */
-    private void press(int vk) { Conn.get().keys(vk); }
+    private void press(int vk) { syncCaret(); Conn.get().keys(vk); }
 
-    private void appendQuietly(String s) { suppress = true; input.append(s); sent = input.getText().toString(); suppress = false; }
-    private void clearField() { suppress = true; input.setText(""); sent = ""; suppress = false; }
+    private void clearField() { suppress = true; input.setText(""); sent = ""; pcAt = 0; suppress = false; }
 
     private TextView keyView(LinearLayout row, String label) {
         TextView t = Ui.text(a, label, 15, Ui.TEXT);
@@ -197,7 +284,13 @@ public class KeyboardBar {
 
     private void key(LinearLayout row, String label, int vk) {
         TextView t = keyView(row, label);
-        t.setOnClickListener(v -> { Ui.haptic(v); press(vk); });
+        t.setOnClickListener(v -> { Ui.haptic(v); rowKey(vk); });
+        if (vk == Keys.LEFT || vk == Keys.RIGHT || vk == Keys.UP || vk == Keys.DOWN || vk == Keys.BACK || vk == Keys.DEL)
+            t.setOnLongClickListener(v -> { // keeps going while held
+                Ui.haptic(v);
+                v.post(new Runnable() { @Override public void run() { if (v.isPressed()) { rowKey(vk); v.postDelayed(this, 70); } } });
+                return true;
+            });
     }
 
     /** Ctrl / Alt / Shift / Win: tap (or hold) to keep it down for the next key; tap again to let go. */

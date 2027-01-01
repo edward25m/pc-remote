@@ -189,6 +189,18 @@ namespace PCRemote
             Send(list.ToArray());
         }
 
+        /// Presses one key several times.
+        public static void Repeat(int vk, int times)
+        {
+            var list = new List<INPUT>();
+            for (int i = Math.Max(0, Math.Min(5000, times)); i > 0; i--)
+            {
+                list.Add(Key((ushort)vk, false));
+                list.Add(Key((ushort)vk, true));
+            }
+            Send(list.ToArray());
+        }
+
         public static void KeyDown(int vk) => Send(Key((ushort)vk, false));
         public static void KeyUp(int vk) => Send(Key((ushort)vk, true));
     }

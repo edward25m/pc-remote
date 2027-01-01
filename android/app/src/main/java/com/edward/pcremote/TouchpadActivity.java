@@ -169,7 +169,7 @@ public class TouchpadActivity extends BaseActivity implements TvConn.Listener {
         pad.addView(padHint, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         c.addView(pad, new LinearLayout.LayoutParams(-1, 0, 1));
         touch = new PadTouch(this, pad, on -> { });
-        touch.onLeftTap = () -> { wasText = false; if (Prefs.autoKeyboard(this)) conn.send(Conn.msg("tf_q")); }; // was it in a text box?
+        touch.onLeftTap = () -> { wasText = false; kb.cursorMoved(); if (Prefs.autoKeyboard(this)) conn.send(Conn.msg("tf_q")); }; // was it in a text box?
         tvPad = new TvPad(pad);
         pad.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN && tvMode && !tv.isConnected()) tvReady();

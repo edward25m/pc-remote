@@ -271,6 +271,7 @@ public class ScreenActivity extends BaseActivity {
                     } else if (!holding && tap) {
                         sendAt(e.getX(), e.getY());
                         conn.click(rightNext ? "r" : "l", "click");
+                        kb.cursorMoved();
                         rightNext = false;
                     }
                     dragging = false;

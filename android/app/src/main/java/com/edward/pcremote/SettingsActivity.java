@@ -68,6 +68,11 @@ public class SettingsActivity extends BaseActivity {
         box.addView(Ui.section(this, "Mouse"));
         box.addView(toggle("Vibrate on tap", "A short buzz when you tap a button or click on the touchpad", Prefs.vibrate(this),
                 on -> Prefs.put(this, "vibrate", on)), lp());
+        if (conn.isConnected() && !conn.isWifi()) {
+            int ms = conn.btDelay();
+            box.addView(link("Bluetooth delay: " + (ms == 0 ? "not measured yet" : ms + " ms"), "How long the laptop takes to answer while you move the mouse. Use the touchpad for a bit, then look here again. Tap to refresh.",
+                    this::render), lp());
+        }
         box.addView(slider("Touchpad speed", "mouse_speed", Prefs.mouseSpeed(this)), lp());
         box.addView(slider("Scroll speed", "scroll_speed", Prefs.scrollSpeed(this)), lp());
         box.addView(toggle("Reverse scrolling", "Two-finger scroll moves the other way", Prefs.invertScroll(this),

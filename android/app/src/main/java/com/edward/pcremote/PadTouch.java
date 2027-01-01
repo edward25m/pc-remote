@@ -21,7 +21,7 @@ final class PadTouch {
     private final View pad;
     private final HoldListener hl;
     private float lastX, lastY, remX, remY, scrollRem, scrollRemX, travel;
-    private long downTime;
+    private long downTime, lastT;
     private int maxFingers;
     private boolean holding;   // left button held down (picked up), waiting for a tap to drop
     private boolean heldThisTouch;
@@ -53,8 +53,10 @@ final class PadTouch {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 Conn.get().touching();
+                if (!Conn.get().isWifi()) pad.requestUnbufferedDispatch(e); // finger movements arrive at once, not once per screen refresh
                 QuickKeys.releaseNow(); // touching the pad picks the window when Alt+Tab-ing
                 lastX = e.getX(); lastY = e.getY();
+                lastT = e.getEventTime();
                 downTime = System.currentTimeMillis();
                 maxFingers = 1; travel = 0; heldThisTouch = false;
                 remX = remY = scrollRem = scrollRemX = 0;
@@ -74,6 +76,8 @@ final class PadTouch {
                 float x = avgX(e, -1), y = avgY(e, -1);
                 float dx = (x - lastX) / density, dy = (y - lastY) / density;
                 lastX = x; lastY = y;
+                long gap = Math.max(2, Math.min(40, e.getEventTime() - lastT));
+                lastT = e.getEventTime();
                 travel += Math.abs(dx) + Math.abs(dy);
                 if (travel > 4f) h.removeCallbacks(longPress);
                 if (e.getPointerCount() >= 2) {
@@ -86,6 +90,7 @@ final class PadTouch {
                     if (sy != 0 || sx != 0) Conn.get().scroll(sy, Math.abs(sx) > Math.abs(sy) * 2 ? sx : 0);
                 } else {
                     float v = (float) Math.hypot(dx, dy);
+                    if (!Conn.get().isWifi()) v *= 8.3f / gap; // movements come more often there: same feel as before
                     float accel = 1f + Math.min(v, 30f) * 0.09f; // quick flicks travel further
                     remX += dx * speed() * accel * 1.6f;
                     remY += dy * speed() * accel * 1.6f;

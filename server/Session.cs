@@ -142,6 +142,47 @@ namespace PCRemote
                 "Fix: on the PC, right-click the PC Remote icon near the clock → UAC helper."));
         }
 
+        // In classic Bluetooth one side may only talk right after the other one has. While the pointer moves, the PC
+        // sends the phone tiny empty messages, so the phone never waits long for its turn.
+        readonly AutoResetEvent pollWake = new AutoResetEvent(false);
+        readonly Stopwatch pollClock = Stopwatch.StartNew();
+        long pollUntil;
+        bool pollStarted;
+
+        void KeepPolling()
+        {
+            Interlocked.Exchange(ref pollUntil, pollClock.ElapsedMilliseconds + 250);
+            if (!pollStarted)
+            {
+                pollStarted = true;
+                new Thread(PollLoop) { IsBackground = true, Name = "bt-poll" }.Start();
+            }
+            pollWake.Set();
+        }
+
+        void PollLoop()
+        {
+            var none = new byte[0];
+            try
+            {
+                while (alive)
+                {
+                    if (!pollWake.WaitOne(1000)) continue;
+                    Glide.FineTimer(true);
+                    try
+                    {
+                        while (alive && pollClock.ElapsedMilliseconds < Interlocked.Read(ref pollUntil))
+                        {
+                            io.Send(FrameIO.INPUT, none, 0, 0);
+                            Thread.Sleep(10);
+                        }
+                    }
+                    finally { Glide.FineTimer(false); }
+                }
+            }
+            catch { } // the connection closed; the session notices by itself
+        }
+
         void FastInput(byte[] p)
         {
             // Numbered messages (Bluetooth) are confirmed straight away, so the phone knows it can send the next one.
@@ -150,6 +191,7 @@ namespace PCRemote
             if (p[0] == 5) return; // only keeps the Bluetooth link awake
             if (glide != null)
             {
+                KeepPolling();
                 if (p[0] == 1 && p.Length >= 5) { WarnIfBlocked(); glide.Add(S16(p, 1), S16(p, 3)); return; }
                 glide.Flush(); // clicks and scrolls happen where the pointer was heading
             }
@@ -205,7 +247,7 @@ namespace PCRemote
             Authorized = true;
             var b = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
             SendSafe(M("welcome", "id", Config.Data.Id, "name", Config.Data.Name, "ver", Program.Version,
-                "bt", Server.BtAddress, "sw", b.Width, "sh", b.Height, "transport", Transport, "sites", true, "iack", true));
+                "bt", Server.BtAddress, "sw", b.Width, "sh", b.Height, "transport", Transport, "sites", true, "iack", true, "rep", true));
             Program.Tray.Connected(DeviceName, Transport);
             ThreadPool.QueueUserWorkItem(_ => SendSafe(M("pot", "on", PotPlayer.Refresh())));
         }
@@ -223,6 +265,7 @@ namespace PCRemote
                 case "ms": Input.Scroll(m.I("dy"), m.I("dx")); break;
                 case "txt": WarnIfBlocked(); Input.Text(m.S("s")); break;
                 case "keys": WarnIfBlocked(); Input.Combo(m.A("vks").Select(x => Convert.ToInt32(x)).ToList()); break;
+                case "kr": Input.Repeat(m.I("vk"), m.I("n", 1)); break; // arrows / backspace several times
                 case "kd": Input.KeyDown(m.I("vk")); break;
                 case "ku": Input.KeyUp(m.I("vk")); break;
 

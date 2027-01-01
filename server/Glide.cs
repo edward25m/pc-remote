@@ -12,7 +12,10 @@ namespace PCRemote
         [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
         [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
 
-        const int TickMs = 8, MaxSteps = 4;
+        const int TickMs = 6, MaxSteps = 3;
+        /// Accurate short waits, switched on only while the pointer moves.
+        public static void FineTimer(bool on) { if (on) timeBeginPeriod(1); else timeEndPeriod(1); }
+
         readonly object lk = new object();
         readonly AutoResetEvent wake = new AutoResetEvent(false);
         readonly Stopwatch clock = Stopwatch.StartNew();
