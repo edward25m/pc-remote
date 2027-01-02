@@ -67,7 +67,7 @@ public class TvSetupActivity extends BaseActivity {
         else if (found.isEmpty()) box.addView(note("No TV found. Make sure the TV is on and on the same Wi-Fi as this phone, then tap Refresh."));
         for (TvConn.Desc d : found) {
             boolean cur = d.ip.equals(tv.optString("ip"));
-            box.addView(item("📺", d.name, d.ip + (cur ? " · chosen" : " · tap to use this TV"), cur ? null : () -> choose(d.ip, d.name, d.proto)));
+            box.addView(item("📺", d.name, d.ip + (d.remoteOff ? " · on, but its remote control isn't answering" : cur ? " · chosen" : " · tap to use this TV"), cur ? null : () -> choose(d.ip, d.name, d.proto)));
         }
         TextView manual = Ui.button(this, "Type the TV's IP address", Ui.CARD2, v -> manualIp());
         LinearLayout.LayoutParams ml = Ui.lp(-1, -2);

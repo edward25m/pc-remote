@@ -32,6 +32,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -138,12 +139,21 @@ final class TvConn {
     }
 
     private void doConnect(long myGen) {
+        // the router may have given the TV a new address (common after a TV update or restart): look for it again
+        if (!reachable(tv(ctx).optString("ip"), 2500) && !reachable(tv(ctx).optString("ip"), 2500)) {
+            if (myGen != gen) return;
+            setState(CONNECTING, "Looking for the TV…");
+            String problem = relocate(myGen);
+            if (myGen != gen) return;
+            if (problem != null) { fail(myGen, problem); return; }
+        }
         JSONObject tv = tv(ctx);
         String ip = tv.optString("ip");
         // learn name + protocol version from the TV's description page (also tells us it's awake)
         if (tv.optInt("proto", 0) == 0 || tv.optString("name").isEmpty()) {
             Desc d = describe(ctx, ip);
             if (d != null) {
+                clockSkew = d.skew;
                 if (d.proto > 0) setTvField(ctx, "proto", d.proto);
                 if (!d.name.isEmpty() && tv.optString("name").isEmpty()) setTvField(ctx, "name", d.name);
                 tv = tv(ctx);
@@ -160,7 +170,7 @@ final class TvConn {
         if (!transports.contains("plain")) transports.add("plain");
 
         String lastError = null;
-        boolean triedFindingCert = false;
+        boolean triedFindingCert = false, refused = false, rechecked = false;
         for (int ti = 0; ti < transports.size(); ti++) {
             String tr = transports.get(ti);
             if (myGen != gen) return;
@@ -176,7 +186,24 @@ final class TvConn {
                     onConnected(q, cr, pairing, myGen);
                     return;
                 } catch (VidaaMqtt.Refused r) {
-                    lastError = "The TV refused the login";
+                    lastError = "code " + r.code;
+                    refused = true;
+                    if (cr.access && pairing != null && pairing.optLong("refreshExp") > System.currentTimeMillis() / 1000 + 600) {
+                        // only the short-lived token is dead: renew it instead of asking for a new code
+                        try { pairing.put("accessExp", 0); } catch (Exception ignored) {}
+                        ti--;
+                        break;
+                    }
+                    if (!rechecked) {
+                        // a TV update can change its login version, and the login depends on the TV's clock: read both again
+                        rechecked = true;
+                        Desc d = describe(ctx, ip);
+                        if (d != null) {
+                            clockSkew = d.skew;
+                            if (d.proto > 0) { proto = d.proto; setTvField(ctx, "proto", proto); }
+                        }
+                        if (pairing == null) { ti--; break; }
+                    }
                     if (pairing != null) {
                         // the TV forgot us (or the token expired): pair again from scratch
                         setTvField(ctx, "pairing", null);
@@ -206,10 +233,31 @@ final class TvConn {
                 }
             }
         }
-        if (!TvCert.have(ctx))
+        if (refused)
+            fail(myGen, "Found the TV, but it refused the login (" + lastError + ", TV version " + (proto > 0 ? proto : "unknown")
+                    + "). Try ⋮ → TV settings → Pair again");
+        else if (!TvCert.have(ctx))
             fail(myGen, "This TV needs Hisense's security certificate. Tap ⚙ TV settings → Security certificate.");
         else
             fail(myGen, "Couldn't log in to the TV" + (lastError == null ? "" : " (" + lastError + ")"));
+    }
+
+    /** Finds the saved TV at a new address and remembers it. Returns null if found, otherwise what to tell the user. */
+    private String relocate(long myGen) {
+        String want = tv(ctx).optString("name");
+        boolean wantAny = want.isEmpty() || want.equals(GENERIC_NAME);
+        List<Desc> ready = new ArrayList<>();
+        Desc off = null;
+        for (Desc d : scanNow(ctx, () -> myGen != gen)) { if (d.remoteOff) off = d; else ready.add(d); }
+        Desc hit = null;
+        int matches = 0;
+        for (Desc d : ready) if (!wantAny && d.name.equals(want)) { hit = d; matches++; }
+        // no name to go by: only safe when there's a single TV
+        if (matches == 0 && ready.size() == 1 && (wantAny || ready.get(0).name.equals(GENERIC_NAME))) { hit = ready.get(0); matches = 1; }
+        if (matches == 1 && myGen == gen) { setTvField(ctx, "ip", hit.ip); return null; }
+        if (!ready.isEmpty()) return "Your TV may have a new name or address. Tap ⋮ → TV settings and choose it";
+        if (off != null) return "The TV is on the Wi-Fi, but its remote control isn't answering. Unplug it for a minute, then try again";
+        return "Can't find the TV. Is it on and on the same Wi-Fi?";
     }
 
     private void fail(long myGen, String msg) {
@@ -477,13 +525,17 @@ final class TvConn {
         setState(CONNECTING, mac.isEmpty() ? "Trying to reach the TV…" : "Waking the TV…");
         final long myGen = ++gen;
         exec.execute(() -> {
-            long until = System.currentTimeMillis() + 30000;
+            long until = System.currentTimeMillis() + 30000, lookAt = System.currentTimeMillis() + 12000;
             while (System.currentTimeMillis() < until && myGen == gen) {
                 if (reachable(tv(ctx).optString("ip"), 1500)) {
                     main.post(() -> { if (myGen == gen) { state = IDLE; connect(); } });
                     return;
                 }
                 if (!mac.isEmpty()) wake(ctx, mac);
+                if (System.currentTimeMillis() > lookAt) { // awake but at a new address?
+                    lookAt = Long.MAX_VALUE;
+                    if (relocate(myGen) == null) continue;
+                }
                 try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
             }
             if (myGen == gen) main.post(() -> setState(IDLE, mac.isEmpty()
@@ -572,7 +624,7 @@ final class TvConn {
 
     private static final class Creds {
         String method, mqttId, topicId, user, pass;
-        boolean refreshing;
+        boolean refreshing, access;
     }
 
     private static List<String> methodOrder(int proto, JSONObject pairing) {
@@ -604,6 +656,7 @@ final class TvConn {
             if (pairing.optLong("accessExp") > now + 3600) {
                 c.user = pairing.optString("user");
                 c.pass = pairing.optString("access");
+                c.access = true;
                 return c;
             }
             if (pairing.optLong("refreshExp") > now + 600) {
@@ -613,6 +666,7 @@ final class TvConn {
                 return c;
             }
         }
+        now += clockSkew; // the TV checks this against its own clock
         c.user = m.equals(LEGACY) ? "his$" + now : "his$" + (now ^ TIME_XOR);
         int rem = sumDigits(now) % 10;
         String value = "his" + rem + (m.equals(MODERN) ? SUFFIX_MODERN : SUFFIX_LEGACY);
@@ -637,7 +691,17 @@ final class TvConn {
 
     // ------------------------------------------------------------------ finding TVs
 
-    static final class Desc { String ip = "", name = ""; int proto; }
+    private static final String GENERIC_NAME = "Hisense TV";
+    /** How many seconds the TV's clock is ahead of the phone's. */
+    private static volatile long clockSkew = 0;
+
+    static final class Desc {
+        String ip = "", name = "";
+        int proto;
+        long skew;
+        /** The TV is there, but its remote-control port is closed. */
+        boolean remoteOff;
+    }
 
     /** Reads the TV's UPnP description: its name and protocol version. */
     static Desc describe(Context c, String ip) {
@@ -658,6 +722,11 @@ final class TvConn {
                 }
                 Desc d = new Desc();
                 d.ip = ip;
+                long date = h.getHeaderFieldDate("Date", 0);
+                if (date > 0) {
+                    long diff = (date - System.currentTimeMillis()) / 1000;
+                    if (Math.abs(diff) > 5) d.skew = diff;
+                }
                 Matcher m = Pattern.compile("<friendlyName>([^<]*)</friendlyName>").matcher(xml);
                 if (m.find()) d.name = m.group(1).trim();
                 m = Pattern.compile("transport_protocol\\W{0,3}(\\d+)", Pattern.CASE_INSENSITIVE).matcher(xml);
@@ -674,26 +743,48 @@ final class TvConn {
     static void scan(Context c, FoundCallback cb) {
         Context app = c.getApplicationContext();
         new Thread(() -> {
-            List<Desc> out = new CopyOnWriteArrayList<>();
-            ExecutorService pool = Executors.newFixedThreadPool(48);
-            List<Future<?>> jobs = new ArrayList<>();
-            for (InetAddress a : Discovery.sweep(app, "auto")) {
-                jobs.add(pool.submit(() -> {
-                    try (Socket s = new Socket()) {
-                        Net.bind(app, s);
-                        s.connect(new InetSocketAddress(a, PORT), 600);
-                    } catch (Exception e) { return; }
-                    String ip = a.getHostAddress();
-                    Desc d = describe(app, ip);
-                    if (d == null) { d = new Desc(); d.ip = ip; }
-                    if (d.name.isEmpty()) d.name = "Hisense TV";
-                    out.add(d);
-                }));
-            }
-            for (Future<?> f : jobs) try { f.get(); } catch (Exception ignored) {}
-            pool.shutdown();
-            List<Desc> list = new ArrayList<>(out);
+            List<Desc> list = scanNow(app, () -> false);
             new Handler(Looper.getMainLooper()).post(() -> cb.onFound(list));
         }).start();
+    }
+
+    /** A quick look first; if nothing answers, a slower one (a TV saving Wi-Fi power can miss the first knock). */
+    private static List<Desc> scanNow(Context app, BooleanSupplier stop) {
+        List<Desc> l = sweepTvs(app, 700, false, stop);
+        return l.isEmpty() && !stop.getAsBoolean() ? sweepTvs(app, 1800, true, stop) : l;
+    }
+
+    private static List<Desc> sweepTvs(Context app, int ms, boolean thorough, BooleanSupplier stop) {
+        List<Desc> out = new CopyOnWriteArrayList<>();
+        ExecutorService pool = Executors.newFixedThreadPool(96);
+        List<Future<?>> jobs = new ArrayList<>();
+        for (InetAddress a : Discovery.sweep(app, "auto")) {
+            jobs.add(pool.submit(() -> {
+                if (stop.getAsBoolean()) return;
+                boolean remote = portOpen(app, a, PORT, ms);
+                if (!remote && (!thorough || stop.getAsBoolean() || !portOpen(app, a, 38400, ms))) return;
+                String ip = a.getHostAddress();
+                Desc d = describe(app, ip);
+                if (d == null) {
+                    if (!remote) return; // some other device
+                    d = new Desc();
+                    d.ip = ip;
+                }
+                d.remoteOff = !remote;
+                if (d.name.isEmpty()) d.name = GENERIC_NAME;
+                out.add(d);
+            }));
+        }
+        for (Future<?> f : jobs) try { f.get(); } catch (Exception ignored) {}
+        pool.shutdown();
+        return new ArrayList<>(out);
+    }
+
+    private static boolean portOpen(Context c, InetAddress a, int port, int ms) {
+        try (Socket s = new Socket()) {
+            Net.bind(c, s);
+            s.connect(new InetSocketAddress(a, port), ms);
+            return true;
+        } catch (Exception e) { return false; }
     }
 }
